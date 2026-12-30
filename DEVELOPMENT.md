@@ -41,7 +41,8 @@ virtio, SATA and NVMe disks, and 1024×768 to 2880×1800 pixels.
 More tests type commands on the virtual keyboard, run and stop programs, let some
 of them crash, check that the kernel sleeps when idle, and cause three fatal errors on purpose. One checks the
 message for a damaged kernel. Another saves files, cuts the power, starts again
-from the same disk and looks for them, also from outside with `fsck.fat`. Logs and screenshots are in `build/`.
+from the same disk and looks for them, also from outside with `fsck.fat`. One more
+shuts down and restarts two kinds of machines from the inside. Logs and screenshots are in `build/`.
 
 ## Writing a program
 
@@ -59,7 +60,8 @@ fn main() {
 }
 ```
 
-`sdk/src/lib.rs` and `sdk/src/files.rs` list what programs can do.
+The modules in `sdk/src` list what programs can do. To make it a command, add it to
+`userspace/shell/src/commands.rs`.
 
 ## Rules
 

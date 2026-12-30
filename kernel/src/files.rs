@@ -11,7 +11,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-use luxe_abi::{Date, Error, Info};
+use luxe_abi::{Date, Error, Info, Kind};
 use luxe_block::{BlockDevice, Cache, DiskError, Partition, gpt};
 use luxe_fat32::{NodeId, Timestamp, Volume};
 
@@ -69,7 +69,7 @@ static MOUNTS: SpinLock<Mounts> = SpinLock::new(Mounts { data: None, system: Non
 /// Seconds from 1970 to the start of the kernel, in local time.
 static STARTED: AtomicU64 = AtomicU64::new(0);
 
-fn seconds_now() -> u64 {
+pub fn seconds_now() -> u64 {
     STARTED.load(Ordering::Relaxed) + timer::now() / 1_000_000
 }
 
@@ -106,8 +106,8 @@ impl Mount {
     }
 }
 
-/// Finds the mount for a path and the path on its volume.
-fn resolve(path: &str) -> Result<(Arc<Mount>, String)> {
+/// Removes `.`, `..` and extra separators. The result starts with `/`.
+pub fn normalize(path: &str) -> String {
     let mut parts: Vec<&str> = Vec::new();
     for part in path.split('/') {
         match part {
@@ -116,15 +116,20 @@ fn resolve(path: &str) -> Result<(Arc<Mount>, String)> {
             part => parts.push(part),
         }
     }
-    let is_system = parts.first().is_some_and(|first| first.eq_ignore_ascii_case(SYSTEM));
+    format!("/{}", parts.join("/"))
+}
+
+/// Finds the mount for a path and the path on its volume.
+fn resolve(path: &str) -> Result<(Arc<Mount>, String)> {
+    let path = normalize(path);
+    let (first, rest) = path[1..].split_once('/').unwrap_or((&path[1..], ""));
+    let is_system = first.eq_ignore_ascii_case(SYSTEM);
     let mounts = MOUNTS.lock();
     let mount = if is_system { mounts.system.clone() } else { mounts.data.clone() };
     drop(mounts);
     let mount = mount.ok_or(Error::NotFound)?;
-    if is_system {
-        parts[0] = mount.base;
-    }
-    Ok((mount, parts.join("/")))
+    let inside = if is_system { format!("{}/{rest}", mount.base) } else { path };
+    Ok((mount, inside))
 }
 
 /// An open file. It closes when nobody uses it any more.
@@ -173,7 +178,7 @@ impl Drop for File {
 fn convert(info: luxe_fat32::Info) -> Info {
     let (year, month, day, hour, minute, second) = info.modified.parts();
     let modified = Date { year, month, day, hour, minute, second }.to_seconds();
-    Info { size: info.size, modified, folder: info.folder }
+    Info { size: info.size, modified, kind: if info.folder { Kind::Folder } else { Kind::File } }
 }
 
 /// What a path leads to.
@@ -199,10 +204,10 @@ pub fn open(path: &str, create: bool) -> Result<Opened> {
     volume.close(node);
     let items = items.map_err(explain)?;
     let mut items: Vec<_> = items.into_iter().map(|i| (i.name, convert(i.info))).collect();
-    if inside.is_empty() {
+    if mount.writable && inside == "/" {
         // Whatever has this name on the data partition cannot be reached.
         items.retain(|(name, _)| !name.eq_ignore_ascii_case(SYSTEM));
-        items.push((SYSTEM.into(), Info { size: 0, modified: seconds_now(), folder: true }));
+        items.push((SYSTEM.into(), Info { size: 0, modified: seconds_now(), kind: Kind::Folder }));
     }
     Ok(Opened::Folder(items))
 }
@@ -263,6 +268,18 @@ pub fn rename(from: &str, to: &str) -> Result<()> {
         return Err(Error::ReadOnly);
     }
     change(&mount, |volume| volume.rename(&from, &to))
+}
+
+/// Finishes all changes and lets nobody start new ones. For the last moments
+/// before the computer turns off.
+pub fn close_for_good() {
+    let Some(mount) = MOUNTS.lock().data.clone() else { return };
+    let mut volume = mount.volume();
+    if let Err(e) = volume.flush() {
+        kwarn!("files: {e:?}");
+    }
+    // The volume stays locked.
+    core::mem::forget(volume);
 }
 
 pub struct Space {
@@ -346,7 +363,7 @@ fn remove_contents(folder: &str, depth: usize) -> Result<()> {
     let Opened::Folder(items) = open(folder, false)? else { return Err(Error::WrongKind) };
     for (name, info) in items {
         let path = format!("{folder}/{name}");
-        if info.folder {
+        if info.kind == Kind::Folder {
             remove_contents(&path, depth + 1)?;
         }
         remove(&path)?;

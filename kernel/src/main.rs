@@ -5,6 +5,7 @@
 extern crate alloc;
 
 mod arch;
+mod console;
 mod display;
 mod drivers;
 mod files;
@@ -12,11 +13,13 @@ mod log;
 mod memory;
 mod mutex;
 mod panic;
+mod power;
 mod process;
+mod reports;
 mod sched;
 mod serial;
-mod session;
 mod start_screen;
+mod streams;
 mod sync;
 mod syscalls;
 mod text;
@@ -24,20 +27,22 @@ mod timer;
 
 use alloc::boxed::Box;
 use alloc::format;
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use luxe_abi::Error;
 use luxe_acpi::InterruptModel;
 use luxe_boot_protocol::{BOOT_MAGIC, BootInfo, MemorySummary, PROTOCOL_VERSION};
 use luxe_pci::{Category, Device};
 
 use arch::percpu::PerCpu;
 use arch::{apic, clock, cpu, gdt, interrupts, paging, pci, percpu, ps2, smp, syscall};
-use process::{Ending, Process, StartError};
+use console::MemoryAtStart;
+use process::{Ending, Handle, Item, Launch, Process, StartError};
+use reports::Computer;
 use sched::Priority;
-use session::Session;
 use start_screen::{Detail, StartScreen, Step};
+use sync::SpinLock;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -117,7 +122,7 @@ unsafe extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
         syscall::init();
         sched::init();
     }
-    sched::spawn("main", Priority::High, move || finish_start(info, screen, model, memory));
+    sched::spawn(Priority::High, move || finish_start(info, screen, model, memory));
     sched::run_idle()
 }
 
@@ -126,7 +131,7 @@ fn finish_start(
     info: &'static BootInfo,
     mut screen: StartScreen,
     model: InterruptModel,
-    memory: Memory,
+    memory: MemoryAtStart,
 ) {
     start_keyboard(&model, &mut screen);
     let devices = find_devices(&mut screen);
@@ -157,9 +162,46 @@ fn finish_start(
         kinfo!("{}", use_up_stack(0));
     }
 
+    reports::init(Computer {
+        details: screen.take_details(),
+        devices,
+        memory,
+        checks: (screen.passed(), Step::ALL.len()),
+        ready,
+    });
+    console::start(memory);
     kinfo!("waiting for events");
-    let session = Session { screen, reserved: memory.reserved, free_at_start: memory.free };
-    session.run();
+    run_shell();
+}
+
+/// Runs the shell, and a new one whenever it ends.
+fn run_shell() {
+    const NAME: &str = "shell";
+    let mut early_ends = 0;
+    while early_ends < 3 {
+        let started = timer::now();
+        let console = Handle::new(Item::Console, true);
+        let streams = [console.clone(), console.clone(), console];
+        match start_program(NAME, "", streams) {
+            Ok(shell) => {
+                process::set_shell(&shell);
+                let ending = shell.wait();
+                if power::is_stopping() {
+                    return;
+                }
+                kwarn!("the shell has ended: {ending:?}");
+                console::say("The shell has ended. Starting it again.");
+            }
+            Err(e) => {
+                kwarn!("the shell did not start: {e:?}");
+                console::say("The shell could not start.");
+            }
+        }
+        if timer::now() - started < 2_000_000 {
+            early_ends += 1;
+        }
+    }
+    console::say("Luxe OS needs a working disk with its programs. Restart the computer.");
 }
 
 fn start_processors(info: &BootInfo, model: &InterruptModel, screen: &mut StartScreen) {
@@ -191,30 +233,53 @@ fn wait_for(process: &Process) -> Option<Ending> {
 }
 
 /// Reads a program from the disk and starts it.
-pub fn start_program(name: &str, arguments: &str) -> Result<Arc<Process>, StartError> {
-    /// Larger files do not fit into the memory of a program.
-    const LARGEST: u64 = luxe_abi::MEMORY_LIMIT;
-    if !luxe_fat32::is_valid_name(name) {
-        return Err(StartError::File(Error::NotFound));
+fn start_program(
+    name: &str,
+    arguments: &str,
+    streams: [Arc<Handle>; 3],
+) -> Result<Arc<Process>, StartError> {
+    let file = files::read(&format!("/system/programs/{name}"), luxe_abi::MEMORY_LIMIT)
+        .map_err(StartError::File)?;
+    let folder = "/".into();
+    Process::start(Launch { name, file: &file, arguments, streams, folder, foreground: true })
+}
+
+/// A program that tests the kernel, and what it writes.
+struct Test {
+    process: Arc<Process>,
+    output: Arc<Handle>,
+}
+
+impl Test {
+    fn start(name: &str, value: u64) -> Result<Self, StartError> {
+        let output = Handle::new(Item::Text(SpinLock::new(String::new())), true);
+        let streams = [output.clone(), output.clone(), output.clone()];
+        Ok(Self { process: start_program(name, &format!("{value}"), streams)?, output })
     }
-    let file = files::read(&format!("/system/programs/{name}"), LARGEST);
-    Process::start(name, &file.map_err(StartError::File)?, arguments)
+
+    /// Says what happened if it was not what it should be.
+    fn warn(&self, ending: Option<Ending>) {
+        let text = match &self.output.item {
+            Item::Text(text) => text.lock().clone(),
+            _ => String::new(),
+        };
+        kwarn!("{} {}: {ending:?}, {}", self.process.name, self.process.arguments, text.trim());
+    }
 }
 
 /// Runs several copies of a program that tests the kernel from its side.
 fn check_programs(screen: &mut StartScreen) {
     const COPIES: u64 = 4;
     let copies: Vec<_> =
-        (1..=COPIES).filter_map(|value| start_program("check", &format!("{value}")).ok()).collect();
-    let good = copies.iter().filter(|p| wait_for(p) == Some(Ending::Finished(0))).count();
+        (1..=COPIES).filter_map(|value| Test::start("check", value).ok()).collect();
+    let good =
+        copies.iter().filter(|test| wait_for(&test.process) == Some(Ending::Finished(0))).count();
     // Each copy leaves an open file behind. It must be closed by now.
     let leftovers = files::clear_temporary();
     if good as u64 == COPIES && leftovers.is_ok() {
         screen.done(Step::Programs, &line!("{good} copies ran side by side"));
     } else {
-        for process in copies {
-            kwarn!("check: {:?}, {}", process.ending(), process.output());
-        }
+        copies.iter().for_each(|test| test.warn(test.process.ending()));
         kwarn!("temporary files: {leftovers:?}");
         screen.failed(Step::Programs, &line!("Only {good} of {COPIES} copies passed"));
     }
@@ -227,14 +292,16 @@ fn check_isolation(screen: &mut StartScreen) {
     let mut stopped = 0;
     let mut free = 0;
     for rule in 0..RULES {
-        let Ok(process) = start_program("crash", &format!("{rule}")) else { break };
-        match wait_for(&process) {
+        let Ok(test) = Test::start("crash", rule) else { break };
+        match wait_for(&test.process) {
             Some(Ending::Fault(_)) => stopped += 1,
-            other => kwarn!("crash {rule}: {other:?}, {}", process.output()),
+            other => test.warn(other),
         }
+        let process = test.process;
         // The last thread lets go of the program a moment after its end, and
         // then the cleaner frees both.
         let limit = timer::now() + 1_000_000;
+        drop(test.output);
         let gone = || Arc::strong_count(&process) == 1 && sched::is_clean();
         while !gone() && timer::now() < limit {
             sched::sleep(200);
@@ -263,13 +330,7 @@ fn use_up_stack(depth: u64) -> u64 {
     use_up_stack(depth + 1) + block[7]
 }
 
-struct Memory {
-    /// What the bootloader set aside for the kernel, and the page map.
-    reserved: u64,
-    free: u64,
-}
-
-fn start_memory(info: &BootInfo, screen: &mut StartScreen) -> Memory {
+fn start_memory(info: &BootInfo, screen: &mut StartScreen) -> MemoryAtStart {
     // SAFETY: this code runs from the kernel mapping on the boot stack, and
     // `info` points into the direct map, so nothing uses the identity map.
     // The segments and the interrupt table are the kernel's own by now.
@@ -318,11 +379,12 @@ fn start_memory(info: &BootInfo, screen: &mut StartScreen) -> Memory {
     } else {
         screen.failed(Step::Heap, "The self-test found a mistake");
     }
-    Memory { reserved: summary.kernel, free }
+    MemoryAtStart { reserved: summary.kernel, free }
 }
 
 fn start_interrupts(info: &BootInfo, screen: &mut StartScreen) -> Option<InterruptModel> {
     let tables = memory::DirectMap::new(info);
+    power::init(luxe_acpi::power(&tables, info.rsdp));
     screen.detail(Detail::Platform, cpu::platform(luxe_acpi::maker(&tables, info.rsdp)));
     let model = match luxe_acpi::interrupt_model(&tables, info.rsdp) {
         Ok(model) => model,
@@ -430,10 +492,6 @@ fn start_files(devices: &[Device], screen: &mut StartScreen) {
         Ok(true) => screen.done(Step::Files, "Written, read back and deleted"),
         Ok(false) => screen.failed(Step::Files, "The disk returned something else"),
         Err(e) => screen.failed(Step::Files, &line!("Not usable: {e}")),
-    }
-    if let Some(space) = files::space() {
-        let text = line!("{} of {} free", Size(space.free), Size(space.total));
-        screen.detail(Detail::Files, &text);
     }
     match files::count_start() {
         Ok(number) => screen.detail(Detail::Starts, &line!("{number} from this disk")),

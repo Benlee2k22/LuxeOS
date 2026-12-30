@@ -1,13 +1,17 @@
 //! What programs can ask the kernel to do. See `sdk/abi` for the rules.
 
+use alloc::format;
 use alloc::string::String;
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::sync::atomic::Ordering;
 
-use luxe_abi::{self as abi, Error};
+use luxe_abi::{self as abi, Error, Info, Kind};
 
 use crate::arch::percpu;
 use crate::files::{self, File, Opened};
-use crate::process::{self, Ending, Handle, Process};
-use crate::{sched, timer};
+use crate::process::{self, Ending, Handle, Item, Launch, Process, StartError};
+use crate::{console, power, reports, sched, streams, timer};
 
 /// Most bytes that one call moves to or from a file.
 const LARGEST_PIECE: u64 = 256 * 1024;
@@ -33,14 +37,9 @@ pub extern "sysv64" fn handle(number: u64, a: u64, b: u64, c: u64, d: u64) -> i6
     }
 }
 
-fn perform(
-    process: &alloc::sync::Arc<Process>,
-    number: u64,
-    [a, b, c, d]: [u64; 4],
-) -> Result<u64, Error> {
+fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Result<u64, Error> {
     match number {
         abi::EXIT => process.stop(Ending::Finished(a as i32)),
-        abi::PRINT => print(process, a, b)?,
         abi::SLEEP => {
             let end = timer::now().saturating_add(a);
             while timer::now() < end && !process.is_stopping() {
@@ -63,30 +62,33 @@ fn perform(
         }
         abi::OPEN => return open(process, a, b, c),
         abi::CLOSE => {
-            if let Opened::File(file) = &process.remove_handle(a)?.item {
+            if let Item::File(file) = &process.remove_handle(a)?.item {
                 file.flush()?;
             }
         }
         abi::READ => {
             let handle = process.handle(a)?;
             let mut data = files::buffer(d.min(LARGEST_PIECE) as usize)?;
-            let length = file(&handle)?.read(b, &mut data)?;
+            let length = read(&handle, b, &mut data)?;
             process.write(c, &data[..length])?;
             return Ok(length as u64);
         }
         abi::WRITE => {
             let handle = process.handle(a)?;
-            let file = changeable_file(&handle)?;
             let mut data = files::buffer(d.min(LARGEST_PIECE) as usize)?;
             process.read(c, &mut data)?;
-            file.write(b, &data)?;
+            write(process, &handle, b, &data)?;
             return Ok(data.len() as u64);
         }
         abi::INFO => {
-            let info = match &process.handle(a)?.item {
-                Opened::File(file) => file.info()?,
-                Opened::Folder(_) => abi::Info { size: 0, modified: 0, folder: true },
-            };
+            let mut info = Info { size: 0, modified: 0, kind: Kind::Pipe };
+            match &process.handle(a)?.item {
+                Item::File(file) => info = file.info()?,
+                Item::Folder(_) => info.kind = Kind::Folder,
+                Item::Console => info.kind = Kind::Console,
+                Item::Reader(_) | Item::Writer(_) | Item::Text(_) => {}
+                Item::Process(_) => info.kind = Kind::Program,
+            }
             process.write(b, &info.to_bytes())?;
         }
         abi::SET_SIZE => {
@@ -97,52 +99,157 @@ fn perform(
         abi::CREATE_FOLDER => files::create_folder(&path(process, a, b)?)?,
         abi::REMOVE => files::remove(&path(process, a, b)?)?,
         abi::RENAME => files::rename(&path(process, a, b)?, &path(process, c, d)?)?,
+        abi::REPORT => {
+            let text = reports::get(a)?;
+            let shown = text.len().min(usize::try_from(c).unwrap_or(usize::MAX));
+            process.write(b, &text.as_bytes()[..shown])?;
+            return Ok(text.len() as u64);
+        }
+        abi::PIPE => {
+            let (reader, writer) = streams::pipe();
+            let reader = process.add_handle(Handle::new(Item::Reader(reader), false))?;
+            let writer = process.add_handle(Handle::new(Item::Writer(writer), true))?;
+            process.write(a, [reader, writer].map(u64::to_le_bytes).as_flattened())?;
+        }
+        abi::START => return start(process, a),
+        abi::WAIT => return wait(process, a, b, c),
+        abi::STOP => {
+            let programs = process::all();
+            let program = programs.iter().find(|p| p.id == a).ok_or(Error::NotFound)?;
+            program.stop(Ending::Stopped);
+        }
+        abi::FOLDER => {
+            let folder = process.folder();
+            if (folder.len() as u64) > b {
+                return Err(Error::BadValue);
+            }
+            process.write(a, folder.as_bytes())?;
+            return Ok(folder.len() as u64);
+        }
+        abi::SET_FOLDER => {
+            let path = path(process, a, b)?;
+            match files::open(&path, false)? {
+                Opened::Folder(_) => process.set_folder(path),
+                Opened::File(_) => return Err(Error::WrongKind),
+            }
+        }
+        abi::CONSOLE => {
+            match a {
+                abi::CONSOLE_SIZE => {}
+                abi::CONSOLE_LINES => console::set_raw(false),
+                abi::CONSOLE_KEYS => console::set_raw(true),
+                _ => return Err(Error::BadValue),
+            }
+            let (columns, rows) = console::size();
+            return Ok((columns << 16 | rows) as u64);
+        }
+        abi::POWER => match a {
+            abi::POWER_OFF => power::stop_computer(false, process.id),
+            abi::POWER_RESTART => power::stop_computer(true, process.id),
+            _ => return Err(Error::BadValue),
+        },
+        abi::DATE => return Ok(files::seconds_now()),
         _ => return Err(Error::UnknownCall),
     }
     Ok(0)
 }
 
-fn print(process: &Process, address: u64, length: u64) -> Result<(), Error> {
-    let mut bytes = [0; abi::LONGEST_TEXT];
-    let bytes = usize::try_from(length)
-        .ok()
-        .and_then(|length| bytes.get_mut(..length))
-        .ok_or(Error::BadValue)?;
-    process.read(address, bytes)?;
-    process.print(core::str::from_utf8(bytes).map_err(|_| Error::BadValue)?);
-    Ok(())
-}
-
-/// Copies a path from a program.
-fn path(process: &Process, address: u64, length: u64) -> Result<String, Error> {
-    if length > abi::LONGEST_PATH as u64 {
-        return Err(Error::BadName);
+/// Copies text from a program.
+fn text(process: &Process, address: u64, length: u64, limit: usize) -> Result<String, Error> {
+    if length > limit as u64 {
+        return Err(Error::BadValue);
     }
     let mut bytes = files::buffer(length as usize)?;
     process.read(address, &mut bytes)?;
-    String::from_utf8(bytes).map_err(|_| Error::BadName)
+    String::from_utf8(bytes).map_err(|_| Error::BadValue)
+}
+
+/// Copies a path from a program and completes it with the current folder.
+fn path(process: &Process, address: u64, length: u64) -> Result<String, Error> {
+    let path = text(process, address, length, abi::LONGEST_PATH).map_err(|e| match e {
+        Error::BadValue => Error::BadName,
+        other => other,
+    })?;
+    let path = if path.starts_with('/') { path } else { format!("{}/{path}", process.folder()) };
+    let path = files::normalize(&path);
+    if path.len() > abi::LONGEST_PATH { Err(Error::BadName) } else { Ok(path) }
 }
 
 fn open(process: &Process, address: u64, length: u64, options: u64) -> Result<u64, Error> {
+    const ALL: u64 = abi::OPEN_WRITE | abi::OPEN_CREATE | abi::OPEN_AT_END;
     let writable = options & abi::OPEN_WRITE != 0;
     let create = options & abi::OPEN_CREATE != 0;
-    if options & !(abi::OPEN_WRITE | abi::OPEN_CREATE) != 0 || create && !writable {
+    if options & !ALL != 0 || create && !writable {
         return Err(Error::BadValue);
     }
-    let item = files::open(&path(process, address, length)?, create)?;
-    process.add_handle(Handle { item, writable })
+    let mut end = 0;
+    let item = match files::open(&path(process, address, length)?, create)? {
+        Opened::File(file) => {
+            if options & abi::OPEN_AT_END != 0 {
+                end = file.info()?.size;
+            }
+            Item::File(file)
+        }
+        Opened::Folder(items) => Item::Folder(items),
+    };
+    let handle = Handle::new(item, writable);
+    handle.position.store(end, Ordering::Relaxed);
+    process.add_handle(handle)
 }
 
-fn file(handle: &Handle) -> Result<&File, Error> {
+fn read(handle: &Handle, offset: u64, into: &mut [u8]) -> Result<usize, Error> {
     match &handle.item {
-        Opened::File(file) => Ok(file),
-        Opened::Folder(_) => Err(Error::WrongKind),
+        Item::File(file) if offset == abi::CONTINUE => {
+            let length = file.read(handle.position.load(Ordering::Relaxed), into)?;
+            handle.position.fetch_add(length as u64, Ordering::Relaxed);
+            Ok(length)
+        }
+        Item::File(file) => file.read(offset, into),
+        Item::Console => console::read(into),
+        Item::Reader(pipe) => pipe.read(into),
+        _ => Err(Error::WrongKind),
+    }
+}
+
+fn write(process: &Process, handle: &Handle, offset: u64, from: &[u8]) -> Result<(), Error> {
+    if !handle.writable {
+        return Err(Error::ReadOnly);
+    }
+    match &handle.item {
+        Item::File(file) => {
+            let offset = match offset {
+                // Several programs may share the file, so take the place first.
+                abi::CONTINUE => handle.position.fetch_add(from.len() as u64, Ordering::Relaxed),
+                offset => offset,
+            };
+            file.write(offset, from)
+        }
+        Item::Console => {
+            // Short pieces, so that keys and drawing do not have to wait.
+            let write = if process.foreground { console::write } else { console::write_behind };
+            from.chunks(4096).for_each(write);
+            Ok(())
+        }
+        Item::Writer(pipe) => pipe.write(from),
+        Item::Text(text) => {
+            const LONGEST: usize = 1000;
+            let more = String::from_utf8_lossy(from);
+            let mut text = text.lock();
+            if text.len() + more.len() <= LONGEST {
+                text.push_str(&more);
+            }
+            Ok(())
+        }
+        Item::Reader(_) | Item::Folder(_) | Item::Process(_) => Err(Error::WrongKind),
     }
 }
 
 fn changeable_file(handle: &Handle) -> Result<&File, Error> {
-    let file = file(handle)?;
-    if handle.writable { Ok(file) } else { Err(Error::ReadOnly) }
+    match &handle.item {
+        Item::File(file) if handle.writable => Ok(file),
+        Item::File(_) => Err(Error::ReadOnly),
+        _ => Err(Error::WrongKind),
+    }
 }
 
 fn list(
@@ -156,10 +263,62 @@ fn list(
         return Err(Error::BadValue);
     }
     let handle = process.handle(handle)?;
-    let Opened::Folder(items) = &handle.item else { return Err(Error::WrongKind) };
+    let Item::Folder(items) = &handle.item else { return Err(Error::WrongKind) };
     let item = usize::try_from(index).ok().and_then(|index| items.get(index));
     let Some((name, info)) = item else { return Ok(0) };
     process.write(address, &info.to_bytes())?;
-    process.write(address + abi::Info::SIZE as u64, name.as_bytes())?;
-    Ok((abi::Info::SIZE + name.len()) as u64)
+    process.write(address + Info::SIZE as u64, name.as_bytes())?;
+    Ok((Info::SIZE + name.len()) as u64)
+}
+
+/// Starts a program as described by an `abi::Start`.
+fn start(process: &Process, address: u64) -> Result<u64, Error> {
+    let mut bytes = [0; abi::Start::SIZE];
+    process.read(address, &mut bytes)?;
+    let request = abi::Start::from_bytes(&bytes);
+    if request.options & !abi::START_IN_BACKGROUND != 0 {
+        return Err(Error::BadValue);
+    }
+    let path = path(process, request.path[0], request.path[1])?;
+    let [start, length] = request.arguments;
+    let arguments = text(process, start, length, abi::LONGEST_ARGUMENTS)?;
+    let streams: Vec<_> =
+        request.streams.iter().map(|&number| process.handle(number)).collect::<Result<_, _>>()?;
+    let streams = streams.try_into().map_err(|_| Error::BadValue)?;
+    let file = files::read(&path, abi::MEMORY_LIMIT)?;
+    let program = Process::start(Launch {
+        name: path.rsplit('/').next().unwrap_or(&path),
+        file: &file,
+        arguments: &arguments,
+        streams,
+        folder: process.folder(),
+        foreground: process.foreground && request.options & abi::START_IN_BACKGROUND == 0,
+    })
+    .map_err(|e| match e {
+        StartError::File(e) => e,
+        StartError::Damaged => Error::NotAProgram,
+        StartError::OutOfMemory => Error::OutOfMemory,
+        StartError::TooMany => Error::TooManyPrograms,
+    })?;
+    let handle = Handle::new(Item::Process(program.clone()), false);
+    process.add_handle(handle).inspect_err(|_| program.stop(Ending::Stopped))
+}
+
+/// Waits for a program and describes how it ended.
+fn wait(process: &Process, handle: u64, address: u64, length: u64) -> Result<u64, Error> {
+    if length < abi::LONGEST_ENDING as u64 {
+        return Err(Error::BadValue);
+    }
+    let handle = process.handle(handle)?;
+    let Item::Process(program) = &handle.item else { return Err(Error::WrongKind) };
+    let (kind, code, reason) = match program.wait()? {
+        Ending::Finished(code) => (abi::FINISHED, code, String::new()),
+        Ending::Fault(reason) => (abi::CRASHED, 0, reason),
+        Ending::Stopped => (abi::STOPPED, 0, String::new()),
+    };
+    let mut bytes = Vec::from([kind]);
+    bytes.extend(code.to_le_bytes());
+    bytes.extend(reason.bytes().take(abi::LONGEST_ENDING - bytes.len()));
+    process.write(address, &bytes)?;
+    Ok(bytes.len() as u64)
 }

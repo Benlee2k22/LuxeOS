@@ -61,6 +61,7 @@ pub fn stop(reason: &str, place: &str, details: impl FnOnce()) -> ! {
     // continues.
     unsafe {
         SERIAL.force_unlock();
+        log::RECENT.force_unlock();
         DISPLAY.force_unlock();
     }
     // Serial first: it is the most likely to work.

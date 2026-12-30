@@ -1,29 +1,44 @@
-//! Writes a text file: `write note.txt Hello`. Replaces old contents.
+//! Saves a text file: `write note.txt Hello`. Without a text it saves its input.
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
+use alloc::vec::Vec;
+
+use luxe_programs::size;
 use luxe_sdk::files::File;
-use luxe_sdk::{Arguments, Error, TextLine, fail, print};
+use luxe_sdk::streams::INPUT;
+use luxe_sdk::{Error, arguments, fail, print};
 
 luxe_sdk::program!(main);
 
 fn main() {
-    let mut arguments = Arguments::get();
-    let mut path = TextLine::new();
-    match arguments.next_word() {
-        Some(word) => path.push(format_args!("{word}")),
-        None => fail!("What? For example: write note.txt Hello"),
-    }
-    let (path, text) = (path.as_str(), arguments.rest());
-    match write(path, text) {
-        Ok(()) => print!("Saved {path}, {} bytes", text.len()),
+    let mut words = arguments();
+    let Some(path) = words.next() else { fail!("For example: write note.txt Hello") };
+    let text = words.rest();
+    let bytes = if text.is_empty() {
+        if INPUT.is_console() {
+            print!("Type the text. Ctrl+D on an empty line saves it.");
+        }
+        match INPUT.read_to_end() {
+            Ok(bytes) => bytes,
+            Err(e) => fail!("Cannot read the input: {e}"),
+        }
+    } else {
+        let mut bytes = Vec::from(text);
+        bytes.push(b'\n');
+        bytes
+    };
+    match write(&path, &bytes) {
+        Ok(()) => print!("Saved {path}, {}", size(bytes.len() as u64)),
         Err(e) => fail!("Cannot write {path}: {e}"),
     }
 }
 
-fn write(path: &str, text: &str) -> Result<(), Error> {
+fn write(path: &str, bytes: &[u8]) -> Result<(), Error> {
     let file = File::change(path)?;
     file.set_size(0)?;
-    file.write(0, text.as_bytes())?;
+    file.write(0, bytes)?;
     file.close()
 }

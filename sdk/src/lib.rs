@@ -12,13 +12,18 @@
 //! ```
 #![no_std]
 
+extern crate alloc;
+
 mod arguments;
 pub mod files;
+mod heap;
+pub mod programs;
+pub mod streams;
+pub mod system;
 
 use core::arch::asm;
-use core::fmt::{self, Write};
 
-pub use arguments::Arguments;
+pub use arguments::{Arguments, arguments};
 
 pub use luxe_abi::{self as abi, Error};
 
@@ -35,17 +40,28 @@ macro_rules! program {
     };
 }
 
-/// Shows one line of text.
+/// Writes a line of text to the output.
 #[macro_export]
 macro_rules! print {
-    ($($arg:tt)*) => { $crate::print_line(format_args!($($arg)*)) };
+    ($($arg:tt)*) => {
+        $crate::streams::print_line($crate::streams::OUTPUT, format_args!($($arg)*))
+    };
 }
 
-/// Shows one line of text and ends the program with an error.
+/// Writes a line of text to the errors, which the person sees even if the
+/// output goes to a file.
+#[macro_export]
+macro_rules! complain {
+    ($($arg:tt)*) => {
+        $crate::streams::print_line($crate::streams::ERRORS, format_args!($($arg)*))
+    };
+}
+
+/// Explains an error and ends the program.
 #[macro_export]
 macro_rules! fail {
     ($($arg:tt)*) => {{
-        $crate::print_line(format_args!($($arg)*));
+        $crate::complain!($($arg)*);
         $crate::exit(1)
     }};
 }
@@ -110,53 +126,6 @@ pub fn processors() -> usize {
     harmless(luxe_abi::PROCESSORS, [0; 4]).unwrap_or(1) as usize
 }
 
-/// Text of limited length. Whatever does not fit is left out.
-pub struct TextLine {
-    bytes: [u8; luxe_abi::LONGEST_ARGUMENTS],
-    len: usize,
-}
-
-impl Default for TextLine {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl TextLine {
-    pub const fn new() -> Self {
-        Self { bytes: [0; luxe_abi::LONGEST_ARGUMENTS], len: 0 }
-    }
-
-    pub fn push(&mut self, text: fmt::Arguments) {
-        let _ = self.write_fmt(text);
-    }
-
-    pub fn as_str(&self) -> &str {
-        core::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
-    }
-}
-
-impl Write for TextLine {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        for c in text.chars() {
-            let slot = self.bytes.get_mut(self.len..self.len + c.len_utf8()).ok_or(fmt::Error)?;
-            c.encode_utf8(slot);
-            self.len += c.len_utf8();
-        }
-        Ok(())
-    }
-}
-
-pub fn print_line(text: fmt::Arguments) {
-    let mut line = TextLine::new();
-    line.push(text);
-    let mut length = line.len.min(luxe_abi::LONGEST_TEXT);
-    while !line.as_str().is_char_boundary(length) {
-        length -= 1;
-    }
-    let _ = harmless(luxe_abi::PRINT, [line.bytes.as_ptr() as u64, length as u64, 0, 0]);
-}
-
 /// Reserves memory filled with zeros. It only takes up real memory where it is
 /// used.
 pub fn map(bytes: usize) -> Result<&'static mut [u8], Error> {
@@ -199,6 +168,6 @@ pub fn start_thread(work: fn(u64), value: u64) -> Result<u64, Error> {
 
 #[panic_handler]
 fn panic(info: &core::panic::PanicInfo) -> ! {
-    print!("Error: {}", info.message());
+    complain!("The program failed: {}", info.message());
     exit(101)
 }

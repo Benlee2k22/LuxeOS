@@ -1,54 +1,66 @@
+use alloc::string::String;
+use alloc::vec;
+
 use luxe_abi::LONGEST_ARGUMENTS;
 
-/// The text that followed the name of the program.
+/// The text that followed the name of the program, word by word.
+///
+/// Quotation marks keep words together, as in `"Shopping list.txt"`. Inside of
+/// them, `""` is one quotation mark.
 pub struct Arguments {
-    bytes: [u8; LONGEST_ARGUMENTS],
-    /// The part that has not been taken yet.
-    start: usize,
-    end: usize,
+    text: String,
+    /// The part that has been taken, in bytes.
+    taken: usize,
+}
+
+/// Returns the arguments of this program.
+pub fn arguments() -> Arguments {
+    let mut bytes = vec![0; LONGEST_ARGUMENTS];
+    let values = [bytes.as_mut_ptr() as u64, bytes.len() as u64, 0, 0];
+    // SAFETY: the kernel only writes into the buffer.
+    let length = unsafe { crate::call(luxe_abi::ARGUMENTS, values) }.unwrap_or(0) as usize;
+    bytes.truncate(length);
+    Arguments { text: String::from_utf8(bytes).unwrap_or_default(), taken: 0 }
+}
+
+impl Iterator for Arguments {
+    type Item = String;
+
+    fn next(&mut self) -> Option<String> {
+        let rest = &self.text[self.taken..];
+        let start = rest.find(|c: char| !c.is_whitespace())?;
+        let mut word = String::new();
+        let mut inside = false;
+        let mut end = rest.len();
+        let mut characters = rest[start..].char_indices().peekable();
+        while let Some((at, c)) = characters.next() {
+            if c.is_whitespace() && !inside {
+                end = start + at;
+                break;
+            }
+            if c != '"' {
+                word.push(c);
+            } else if inside && characters.next_if(|&(_, next)| next == '"').is_some() {
+                word.push('"');
+            } else {
+                inside = !inside;
+            }
+        }
+        self.taken += end;
+        Some(word)
+    }
 }
 
 impl Arguments {
-    pub fn get() -> Self {
-        let mut bytes = [0; LONGEST_ARGUMENTS];
-        let values = [bytes.as_mut_ptr() as u64, bytes.len() as u64, 0, 0];
-        // SAFETY: the kernel only writes into the buffer.
-        let end = unsafe { crate::call(luxe_abi::ARGUMENTS, values) }.unwrap_or(0) as usize;
-        Self { bytes, start: 0, end }
-    }
-
-    /// Everything that is left.
-    pub fn rest(&self) -> &str {
-        self.text(self.start, self.end)
-    }
-
-    fn text(&self, start: usize, end: usize) -> &str {
-        core::str::from_utf8(&self.bytes[start..end]).unwrap_or("")
-    }
-
-    /// Takes the next word. Quotation marks keep words together, as in
-    /// `"Shopping list.txt"`.
-    pub fn next_word(&mut self) -> Option<&str> {
-        let find = |from: usize, mark: fn(u8) -> bool| {
-            self.bytes[from..self.end].iter().position(|&b| mark(b)).map_or(self.end, |i| from + i)
-        };
-        let begin = find(self.start, |b| b != b' ');
-        if begin == self.end {
-            return None;
+    /// All words that are left, with one space between them.
+    pub fn rest(self) -> String {
+        let mut all = String::new();
+        for word in self {
+            if !all.is_empty() {
+                all.push(' ');
+            }
+            all.push_str(&word);
         }
-        let (begin, end) = if self.bytes[begin] == b'"' {
-            (begin + 1, find(begin + 1, |b| b == b'"'))
-        } else {
-            (begin, find(begin, |b| b == b' '))
-        };
-        // Skip the space or the quotation mark, and a space behind that.
-        let next = (end + 1).min(self.end);
-        self.start = find(next, |b| b != b' ');
-        Some(self.text(begin, end))
-    }
-
-    /// Takes the next word as a number.
-    pub fn next_number(&mut self) -> Option<u64> {
-        self.next_word()?.parse().ok()
+        all
     }
 }

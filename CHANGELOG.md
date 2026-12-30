@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.5 (30 December 2026)
+
+- Terminal and shell replace the list of programs
+- History, completion with Tab, pipes, files as input and output, and programs in
+  the background
+- Commands: copy, count, date, devices, echo, find, go, help, history, log, move,
+  programs, restart, search, shutdown, stop and system
+- list, show, write and delete can do more
+- Shut down and restart through ACPI
+- Programs can start others, wait for them and connect them with pipes
+- The software kit has a heap, streams and functions for other programs
+- `rename` is now part of `move`, and `clock` became `date`
+
 ## 0.0.4 (30 December 2026)
 
 - Files and folders that stay after a restart

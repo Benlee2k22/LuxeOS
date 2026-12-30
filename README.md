@@ -5,11 +5,11 @@ More performance. Less noise.
 Luxe OS is a new operating system written in Rust, with its own kernel. It is
 not based on Linux, Windows or any other system.
 
-![The Luxe OS start screen in QEMU](docs/screenshots/phase-4-files.png)
+![The Luxe OS terminal in QEMU](docs/screenshots/phase-5-terminal.png)
 
-**Version 0.0.4 saves files.** Programs create, read, change and delete files and
-folders, and everything is still there after a restart. Several programs run at
-once, each in its own protected memory. There is no terminal and no desktop yet. See [ROADMAP.md](ROADMAP.md).
+**Version 0.0.5 has a terminal.** Type commands, combine them, work with files and
+folders, watch what is running and turn the computer off. There is no desktop yet.
+See [ROADMAP.md](ROADMAP.md).
 
 ## Run it
 
@@ -35,23 +35,28 @@ cargo xtask run
 
 ## Try it
 
-Type a program's name and press Enter:
+`help` lists all commands. Familiar names such as `ls`, `cd`, `cat` and `ps` work
+as well.
 
 | Command | What it does |
 |---|---|
 | `write note.txt Hello` | Saves a text file |
-| `show note.txt` | Shows the first line of a text file |
-| `list` or `list system` | Lists a folder |
-| `folder Notes` | Creates a folder |
-| `rename note.txt Notes/first.txt` | Renames or moves a file or folder |
-| `delete Notes/first.txt` | Deletes a file or an empty folder |
-| `primes` | Counts the primes below one billion on every core |
-| `crash 0` to `crash 12` | Breaks a rule on purpose and is stopped |
-| `check` | Tests the kernel from inside a program |
-| `clock` | Shows how long the system has been running |
-| `stop primes` | Ends a program |
+| `show note.txt` | Shows it |
+| `list`, `go Notes`, `folder Notes` | Lists, enters and creates folders |
+| `copy`, `move`, `delete` | Work on files and folders. `delete *.txt` takes several |
+| `find note`, `search milk list.txt` | Find files by name, and lines by text |
+| `programs`, `stop primes` | Show and stop programs |
+| `system`, `devices`, `log` | Describe the computer |
+| `restart`, `shutdown` | Do that |
+| `primes &` | Counts primes on every core, in the background |
+| `crash 0` to `crash 12` | Break a rule on purpose and get stopped |
 
-Put names with spaces in quotation marks: `write "Shopping list.txt" Milk`.
+`list | search note > found.txt` combines programs and saves the result. `"` keeps
+names with spaces together. Tab completes names, the arrow keys bring back earlier
+commands, Ctrl+C stops a command and Page Up scrolls.
+
+The shell keeps earlier commands in `/settings/history.txt`, on this disk only. A
+line that starts with a space is not kept, and `history clear` forgets all.
 
 ## Documents
 

@@ -1,8 +1,10 @@
-//! The start screen: progress while the kernel starts, then live figures, the
-//! list of programs and a line for commands.
+//! The start screen: progress while the kernel starts. The terminal replaces it.
 //!
 //! Each step appears when the work behind it has finished. Nothing is delayed
 //! or shown ahead of time.
+
+use alloc::string::String;
+use alloc::vec::Vec;
 
 use luxe_graphics::{Rect, palette};
 
@@ -59,13 +61,8 @@ pub enum Detail {
     Memory,
     Graphics,
     Storage,
-    Files,
     Firmware,
     Platform,
-    MemoryUse,
-    ProcessorUse,
-    Running,
-    Uptime,
     Starts,
 }
 
@@ -77,31 +74,12 @@ impl Detail {
             Self::Memory => "Memory",
             Self::Graphics => "Graphics",
             Self::Storage => "Storage",
-            Self::Files => "Files",
             Self::Firmware => "Firmware",
             Self::Platform => "Platform",
-            Self::MemoryUse => "Memory use",
-            Self::ProcessorUse => "Processor use",
-            Self::Running => "Running",
-            Self::Uptime => "Running for",
             Self::Starts => "Starts",
         }
     }
 }
-
-/// The square in front of a line.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Mark {
-    /// Filled: works.
-    Active,
-    /// Grey: over, without a problem.
-    Quiet,
-    /// Outline: something went wrong.
-    Failed,
-}
-
-/// As many programs as fit on the screen.
-pub const PROGRAM_ROWS: usize = 12;
 
 /// Positions in pixels, already multiplied by the display scale.
 struct Layout {
@@ -112,12 +90,9 @@ struct Layout {
     rule: i32,
     rows: i32,
     second_column: i32,
-    input: i32,
     footer: i32,
 }
 
-const HINT: &str =
-    "Type: write note.txt Hello, then: show note.txt. Also: list, folder, rename, delete, primes";
 const ROW: i32 = 26;
 const LABEL: i32 = 120;
 const GAP: i32 = 48;
@@ -139,7 +114,6 @@ impl Layout {
             rule: top + 156 * scale,
             rows: top + 244 * scale,
             second_column: left + (width + GAP * scale) / 2,
-            input: top + 592 * scale,
             footer: top + height,
         }
     }
@@ -152,6 +126,8 @@ impl Layout {
 pub struct StartScreen {
     finished: usize,
     passed: usize,
+    /// Names and values of the details so far.
+    details: Vec<(&'static str, String)>,
 }
 
 impl StartScreen {
@@ -159,11 +135,15 @@ impl StartScreen {
         if let Some(display) = DISPLAY.lock().as_mut() {
             draw_frame(display);
         }
-        Self { finished: 0, passed: 0 }
+        Self { finished: 0, passed: 0, details: Vec::new() }
     }
 
     pub fn passed(&self) -> usize {
         self.passed
+    }
+
+    pub fn take_details(&mut self) -> Vec<(&'static str, String)> {
+        core::mem::take(&mut self.details)
     }
 
     pub fn done(&mut self, step: Step, note: &str) {
@@ -183,8 +163,7 @@ impl StartScreen {
         let Some(display) = guard.as_mut() else { return };
         let layout = Layout::new(display);
         let s = layout.scale;
-        let mark = if ok { Mark::Active } else { Mark::Failed };
-        draw_marked_row(display, step as i32, mark, step.name(), note);
+        draw_step(display, step as i32, ok, step.name(), note);
 
         // The rule fills up as steps finish.
         let filled = layout.width * self.finished as i32 / Step::ALL.len() as i32;
@@ -195,36 +174,13 @@ impl StartScreen {
 
     pub fn detail(&mut self, detail: Detail, value: &str) {
         kinfo!("detail: {}: {value}", detail.name());
-        self.update(detail, value);
-    }
-
-    /// Shows a new value without writing it to the log.
-    pub fn update(&mut self, detail: Detail, value: &str) {
+        self.details.push((detail.name(), value.into()));
         let mut guard = DISPLAY.lock();
         let Some(display) = guard.as_mut() else { return };
         let layout = Layout::new(display);
         let y = layout.rows + detail as i32 * ROW * layout.scale;
         let at = (layout.second_column, y);
         draw_row(display, at, layout.column_width(), detail.name(), value);
-    }
-
-    /// Replaces the start-up steps with an empty list of programs.
-    pub fn show_programs(&mut self) {
-        let mut guard = DISPLAY.lock();
-        let Some(display) = guard.as_mut() else { return };
-        let layout = Layout::new(display);
-        let s = layout.scale;
-        let top = layout.rule + 24 * s;
-        let area = Rect::new(layout.left, top, layout.column_width(), layout.footer - 20 * s - top);
-        display.surface.fill(area, palette::MIDNIGHT_BLACK);
-        draw_heading(display, layout.left, "Programs");
-        display.present(area);
-    }
-
-    pub fn program(&mut self, row: usize, mark: Mark, name: &str, text: &str) {
-        let mut guard = DISPLAY.lock();
-        let Some(display) = guard.as_mut() else { return };
-        draw_marked_row(display, row as i32, mark, name, text);
     }
 
     pub fn ready(&mut self, text: &str) {
@@ -235,45 +191,6 @@ impl StartScreen {
         display.surface.text(&display.fonts.body, x, layout.footer, palette::SOFT_PURPLE, text);
         let height = 32 * layout.scale;
         display.present(Rect::new(x, layout.footer - height / 2, layout.width, height));
-    }
-
-    /// Shows the text typed so far. If there is none, shows `answer` or a hint.
-    pub fn input(&mut self, text: &str, answer: &str) {
-        let mut guard = DISPLAY.lock();
-        let Some(display) = guard.as_mut() else { return };
-        let layout = Layout::new(display);
-        let s = layout.scale;
-        let area = Rect::new(layout.left, layout.input - 24 * s, layout.width, 36 * s);
-        display.surface.fill(area, palette::MIDNIGHT_BLACK);
-        let line = Rect::new(layout.left, layout.input + 11 * s, layout.width, s);
-        display.surface.fill(line, palette::SURFACE_GREY);
-
-        // Keep the end in view when the text gets too long.
-        let font = &display.fonts.body;
-        let room = layout.width - 8 * s;
-        let mut start = 0;
-        while font.measure(&text[start..]) > room {
-            start += text[start..].chars().next().map_or(1, char::len_utf8);
-        }
-        let end = display.surface.text(
-            font,
-            layout.left,
-            layout.input,
-            palette::PLATINUM_WHITE,
-            &text[start..],
-        );
-        let caret = Rect::new(end + s, layout.input - 13 * s, 2 * s, 17 * s);
-        display.surface.fill(caret, palette::ELECTRIC_PURPLE);
-        if text.is_empty() {
-            display.surface.text(
-                font,
-                end + 10 * s,
-                layout.input,
-                palette::SECONDARY_TEXT,
-                if answer.is_empty() { HINT } else { answer },
-            );
-        }
-        display.present(area);
     }
 }
 
@@ -316,18 +233,14 @@ fn draw_heading(display: &mut Display, x: i32, text: &str) {
 }
 
 /// Draws a line in the left column with a square in front.
-fn draw_marked_row(display: &mut Display, row: i32, mark: Mark, label: &str, value: &str) {
+fn draw_step(display: &mut Display, row: i32, ok: bool, label: &str, value: &str) {
     let layout = Layout::new(display);
     let s = layout.scale;
     let y = layout.rows + row * ROW * s;
     let square = Rect::new(layout.left, y - 9 * s, 8 * s, 8 * s);
-    let color = match mark {
-        Mark::Active => palette::ELECTRIC_PURPLE,
-        Mark::Quiet => palette::SURFACE_GREY,
-        Mark::Failed => palette::PLATINUM_WHITE,
-    };
+    let color = if ok { palette::ELECTRIC_PURPLE } else { palette::PLATINUM_WHITE };
     display.surface.fill(square, color);
-    if mark == Mark::Failed {
+    if !ok {
         let hole = Rect::new(square.x + s, square.y + s, 6 * s, 6 * s);
         display.surface.fill(hole, palette::MIDNIGHT_BLACK);
     }

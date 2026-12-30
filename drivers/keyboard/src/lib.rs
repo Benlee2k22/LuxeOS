@@ -8,6 +8,8 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Character(char),
+    /// A letter together with Ctrl, always in lower case.
+    Control(char),
     Enter,
     Backspace,
     Tab,
@@ -44,6 +46,8 @@ pub struct Decoder {
     left_shift: bool,
     right_shift: bool,
     alt_graph: bool,
+    left_control: bool,
+    right_control: bool,
     caps_lock: bool,
 }
 
@@ -51,6 +55,8 @@ const EXTENDED: u16 = 0x100;
 const LEFT_SHIFT: u16 = 0x2a;
 const RIGHT_SHIFT: u16 = 0x36;
 const CAPS_LOCK: u16 = 0x3a;
+const LEFT_CONTROL: u16 = 0x1d;
+const RIGHT_CONTROL: u16 = EXTENDED | 0x1d;
 const RIGHT_ALT: u16 = EXTENDED | 0x38;
 
 impl Decoder {
@@ -61,6 +67,8 @@ impl Decoder {
             left_shift: false,
             right_shift: false,
             alt_graph: false,
+            left_control: false,
+            right_control: false,
             caps_lock: false,
         }
     }
@@ -96,6 +104,8 @@ impl Decoder {
         match code {
             LEFT_SHIFT => self.left_shift = pressed,
             RIGHT_SHIFT => self.right_shift = pressed,
+            LEFT_CONTROL => self.left_control = pressed,
+            RIGHT_CONTROL => self.right_control = pressed,
             RIGHT_ALT => self.alt_graph = pressed,
             CAPS_LOCK if pressed => self.caps_lock = !self.caps_lock,
             _ => {}
@@ -123,7 +133,16 @@ impl Decoder {
             0x152 => Key::Insert,
             0x153 => Key::Delete,
             0x135 => Key::Character('/'),
-            _ => return self.character(code).map(Key::Character),
+            _ => {
+                let control = self.left_control || self.right_control;
+                let letter = uk_layout(code).map(|(normal, ..)| normal);
+                return match letter {
+                    Some(letter) if control => {
+                        letter.is_ascii_alphabetic().then_some(Key::Control(letter))
+                    }
+                    _ => self.character(code).map(Key::Character),
+                };
+            }
         };
         Some(key)
     }
@@ -231,6 +250,16 @@ mod tests {
         // The same code without the prefix is on the number pad.
         assert_eq!(decoder.push(0x48).unwrap().key, Some(Key::Character('8')));
         assert_eq!(decoder.push(0x58).unwrap().key, Some(Key::Function(12)));
+    }
+
+    #[test]
+    fn control_keys() {
+        let mut decoder = Decoder::new();
+        decoder.push(0x1d);
+        assert_eq!(decoder.push(0x2e).unwrap().key, Some(Key::Control('c')));
+        assert_eq!(decoder.push(0x02).unwrap().key, None);
+        decoder.push(0x9d);
+        assert_eq!(decoder.push(0x2e).unwrap().key, Some(Key::Character('c')));
     }
 
     #[test]

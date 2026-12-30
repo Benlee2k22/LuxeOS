@@ -7,9 +7,9 @@ A phase is done when its features work in a real boot and the tests pass.
 | 1 | Bootable foundation | Done |
 | 2 | Kernel and memory | Done |
 | 3 | Multitasking | Done |
-| 4 | Storage | Done, waiting for review |
-| 5 | Command line | Next |
-| 6 | Graphics engine | Planned |
+| 4 | Storage | Done |
+| 5 | Command line | Done, waiting for review |
+| 6 | Graphics engine | Next |
 | 7 | Desktop environment | Planned |
 | 8 | Native applications | Planned |
 | 9 | Networking | Planned |
@@ -70,10 +70,24 @@ A phase is done when its features work in a real boot and the tests pass.
 
 ## Phase 5: command line
 
-1. A terminal with scrolling output instead of one line per program
-2. A shell with history, a current folder and editing of the line
-3. Input for programs, and output that can go to files and other programs
-4. Commands for files, processes and system information
-5. Restart and shut down
+- [x] Terminal with colours, cursor movement and 2,000 lines of scrolling
+- [x] Shell with history, completion, editing of long lines and `*` patterns
+- [x] Pipes, files as input and output, programs in the background
+- [x] Commands for files, folders, programs and hardware
+- [x] Ctrl+C stops a program, Ctrl+D ends its input
+- [x] Programs can start other programs and wait for them
+- [x] Shut down and restart, with all files safe
+- [x] Memory for `Vec` and `String` in programs
+
+Tabs and themes follow with the windows of Phase 8.
+
+## Phase 6: graphics engine
+
+1. Mouse support
+2. Shapes, pictures and text for programs
+3. Font rendering at any size
+4. Compositor that draws only what has changed
+5. Window manager
+6. The first native interface elements
 
 Later phases follow the project brief and get a detailed list when they start.

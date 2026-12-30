@@ -6,6 +6,10 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+mod power;
+
+pub use power::{Power, PowerOff, power};
+
 /// Larger tables than this are treated as damaged.
 const MAX_TABLE: usize = 1024 * 1024;
 const HEADER: usize = 36;
@@ -84,11 +88,11 @@ pub fn maker<M: PhysicalMemory>(memory: &M, rsdp: u64) -> Option<[u8; 6]> {
     root[9..15].try_into().ok()
 }
 
-/// Reads the interrupt hardware, starting from the physical address of the RSDP.
-pub fn interrupt_model<M: PhysicalMemory>(
+/// Goes through all valid tables, starting from the physical address of the RSDP.
+fn tables<M: PhysicalMemory>(
     memory: &M,
     rsdp: u64,
-) -> Result<InterruptModel, AcpiError> {
+) -> Result<impl Iterator<Item = &[u8]>, AcpiError> {
     if rsdp == 0 {
         return Err(AcpiError::NoRootPointer);
     }
@@ -112,13 +116,21 @@ pub fn interrupt_model<M: PhysicalMemory>(
         .filter(|t| t[..4] == if entry_size == 8 { *b"XSDT" } else { *b"RSDT" })
         .ok_or(AcpiError::BadRootTable)?;
 
-    root[HEADER..]
+    Ok(root[HEADER..]
         .chunks_exact(entry_size)
-        .filter_map(|entry| match entry_size {
+        .filter_map(move |entry| match entry_size {
             8 => u64_at(entry, 0),
             _ => u32_at(entry, 0).map(u64::from),
         })
-        .filter_map(|address| table(memory, address))
+        .filter_map(|address| table(memory, address)))
+}
+
+/// Reads the interrupt hardware, starting from the physical address of the RSDP.
+pub fn interrupt_model<M: PhysicalMemory>(
+    memory: &M,
+    rsdp: u64,
+) -> Result<InterruptModel, AcpiError> {
+    tables(memory, rsdp)?
         .find(|t| t[..4] == *b"APIC")
         .map(read_madt)
         .ok_or(AcpiError::NoProcessorTable)

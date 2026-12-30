@@ -1,30 +1,59 @@
-//! Shows the start of a text file: `show note.txt`.
+//! Shows text files, or its input: `show note.txt`.
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
+use alloc::vec;
+
 use luxe_sdk::files::File;
-use luxe_sdk::{Arguments, fail, print};
+use luxe_sdk::streams::{INPUT, OUTPUT, Writer};
+use luxe_sdk::{Error, arguments, fail};
 
 luxe_sdk::program!(main);
 
 fn main() {
-    let mut arguments = Arguments::get();
-    let Some(path) = arguments.next_word() else { fail!("Which file? For example: show note.txt") };
-    let mut bytes = [0; luxe_sdk::abi::LONGEST_TEXT];
-    let length = match File::open(path).and_then(|file| file.read(0, &mut bytes)) {
-        Ok(length) => length,
-        Err(e) => fail!("Cannot show {path}: {e}"),
+    let mut out = Writer::new(OUTPUT);
+    let mut last = b'\n';
+    let mut buffer = vec![0; 64 * 1024];
+    let mut show = |bytes: &[u8]| {
+        out.push(bytes);
+        last = *bytes.last().unwrap_or(&last);
     };
-    // The end can fall into the middle of a character.
-    let text = match core::str::from_utf8(&bytes[..length]) {
-        Ok(text) => text,
-        Err(e) if e.error_len().is_none() => {
-            core::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap_or("")
+    let mut paths = arguments().peekable();
+    if paths.peek().is_none() {
+        if INPUT.is_console() {
+            fail!("Which file? For example: show note.txt");
         }
-        Err(_) => fail!("{path} is not a text file"),
-    };
-    match text.lines().next() {
-        Some(line) => print!("{line}"),
-        None => print!("The file is empty"),
+        loop {
+            match INPUT.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => show(&buffer[..read]),
+                Err(e) => fail!("Cannot read the input: {e}"),
+            }
+        }
+    }
+    for path in paths {
+        let mut copy = || -> Result<(), Error> {
+            let file = File::open(&path)?;
+            let mut offset = 0;
+            loop {
+                match file.read(offset, &mut buffer)? {
+                    0 => return Ok(()),
+                    read => {
+                        show(&buffer[..read]);
+                        offset += read as u64;
+                    }
+                }
+            }
+        };
+        if let Err(e) = copy() {
+            drop(out);
+            fail!("Cannot show {path}: {e}")
+        }
+    }
+    // Keep the next prompt on a line of its own.
+    if last != b'\n' && OUTPUT.is_console() {
+        out.push(b"\n");
     }
 }

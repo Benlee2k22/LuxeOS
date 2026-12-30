@@ -81,6 +81,16 @@ impl Qmp {
         ))
     }
 
+    /// Waits until the machine stops and returns QEMU's reason for it.
+    pub fn wait_for_stop(&mut self) -> Result<String> {
+        loop {
+            let line = self.read_line()?;
+            if line.contains(r#""event": "SHUTDOWN""#) {
+                return Ok(line);
+            }
+        }
+    }
+
     pub fn quit(&mut self) -> Result<()> {
         self.send(r#"{"execute":"quit"}"#).map(|_| ())
     }

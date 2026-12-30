@@ -32,6 +32,31 @@ impl Port {
     }
 }
 
+/// Reads a 16-bit port, which must be one of the power management ports.
+pub fn read_16(address: u16) -> u16 {
+    let value;
+    // SAFETY: the kernel runs in ring 0. Reading these ports has no side
+    // effects.
+    unsafe {
+        asm!("in ax, dx", in("dx") address, out("ax") value,
+            options(nomem, nostack, preserves_flags));
+    }
+    value
+}
+
+/// Writes to a 16-bit port.
+///
+/// # Safety
+///
+/// Writing this value must not break memory safety.
+pub unsafe fn write_16(address: u16, value: u16) {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        asm!("out dx, ax", in("dx") address, in("ax") value,
+            options(nomem, nostack, preserves_flags));
+    }
+}
+
 /// Writes a 32-bit PCI configuration register.
 ///
 /// # Safety

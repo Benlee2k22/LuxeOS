@@ -5,7 +5,7 @@ The owner works on Windows. Tagline: "More performance. Less noise."
 
 ## Status
 
-Phases 1 to 4 are complete at version 0.0.4. **Do not start Phase 5 until the
+Phases 1 to 5 are complete at version 0.0.5. **Do not start Phase 6 until the
 owner says so.** The task list for it is in ROADMAP.md.
 
 The owner tests in VirtualBox 7.2 on Windows (Ryzen 7 3700X). After each update,
@@ -72,7 +72,13 @@ allowed pushing finished phases to `main`.
 - Only write to partitions of the kind `gpt::LUXE_DATA`.
 - Old QEMU machines (`pc`) have an IDE disk, for which there is no driver. The
   tests add a SATA controller.
+- Everything that waits for another program goes through `WaitList`. It gives up
+  when the program is stopped, so a new kind of waiting must use it as well.
+- Never drop an `Arc<Process>`, a handle or a thread while holding a `SpinLock`.
+- A new command needs an entry in `userspace/shell/src/commands.rs`, a program and
+  its name in `PROGRAMS` in xtask. A unit test compares them.
 - Interrupt handlers must not allocate memory or draw.
+- The `input-test` build copies the screen to the log as lines with `screen:`.
 - Never log typed text outside the `input-test` feature. It is private.
 - The first 1 MB of memory is only for starting other processors.
 - `xtask` finds text such as `BOOT COMPLETE` in the serial log. Keep these lines,

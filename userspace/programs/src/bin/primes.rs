@@ -2,8 +2,11 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
+use luxe_sdk::streams::{INPUT, OUTPUT};
 use luxe_sdk::{print, processors, sleep, start_thread, time};
 
 luxe_sdk::program!(main);
@@ -25,10 +28,19 @@ fn main() {
             WORKING.fetch_sub(1, Ordering::Relaxed);
         }
     }
+    // The progress is for people who wait. Programs in the background have no
+    // keyboard.
+    let show = INPUT.is_console() && OUTPUT.is_console();
     while WORKING.load(Ordering::Acquire) > 0 {
         let done = NEXT.load(Ordering::Relaxed).min(LIMIT);
-        print!("{}% with {threads} threads", done * 100 / LIMIT);
+        if show {
+            let text = alloc::format!("\r{}% with {threads} threads\x1b[K", done * 100 / LIMIT);
+            let _ = OUTPUT.write(text.as_bytes());
+        }
         sleep(100_000);
+    }
+    if show {
+        let _ = OUTPUT.write(b"\r\x1b[K");
     }
     let tenths = (time() - start) / 100_000;
     let found = FOUND.load(Ordering::Relaxed);

@@ -16,7 +16,7 @@
    screen when it has finished.
 7. It starts its first threads, the disk drivers and the other processors, then
    runs programs from the disk that test multitasking, files and isolation.
-8. It shows the list of programs, takes commands and sleeps in between.
+8. It opens the terminal, starts the shell and sleeps whenever nothing happens.
 
 ## Crates
 
@@ -35,6 +35,8 @@
 | `sdk/abi/` | `luxe-abi` | Numbers and rules of the system calls |
 | `sdk/` | `luxe-sdk` | What programs are written with |
 | `userspace/programs/` | `luxe-programs` | The programs on the disk |
+| `userspace/shell/` | `luxe-shell` | Command lines, editing and completion, no unsafe code |
+| `terminal/` | `luxe-terminal` | Text screen with colours and scrolling, no unsafe code |
 | `graphics/` | `luxe-graphics` | Software drawing, no unsafe code |
 | `scripts/xtask/` | `xtask` | Build, run and test tool for the host |
 
@@ -122,6 +124,23 @@ From bottom to top:
 The filesystem and the cache know nothing about the kernel. The build tool uses
 the same code to create disk images, and unit tests run it against a simple model
 and `fsck.fat`.
+
+## Terminal and shell
+
+- **The console** (`kernel/src/console.rs`) keeps the text in memory and has one
+  thread that takes keys and draws changed rows, 60 times per second at most. It
+  moves into a program of its own once programs can draw.
+- **Two modes.** Normally the console offers simple editing and hands programs
+  whole lines. The shell asks for every key instead.
+- **The shell** is an ordinary program. If it ends, the kernel starts it again.
+- **Streams.** Every program has an input, an output and a place for errors. Each
+  can be the console, a file or a pipe, and the program does not need to know.
+- **Pipes** hold 64 KB. Whoever writes to a full one waits, and whoever writes
+  when nobody reads gets an error, so long pipelines end by themselves.
+- **Ctrl+C** stops every program in the foreground, except the shell.
+- **Turning off.** The kernel ends all programs, flushes the disk, locks it for
+  good and then uses the ACPI ports. The "off" value comes from the firmware's
+  tables, without an interpreter for the firmware's own programs.
 
 ## Main decisions
 

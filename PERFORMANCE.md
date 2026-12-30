@@ -11,6 +11,33 @@ Only real measurements go in this file, with the setup they came from.
 | Base installation | below 3 GB | No installer yet |
 | Boot time | below 5 s on suitable hardware | Not measured on hardware |
 
+## 0.0.5 (30 December 2026)
+
+Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.
+
+| Machine | Firmware | Bootloader | Kernel |
+|---|---|---|---|
+| 512 MB, 2 CPUs, 1280×800, virtio | 1343 ms | 25 ms | 519 ms |
+| 128 MB, 1 CPU, 1024×768, SATA | 1363 ms | 17 ms | 611 ms |
+| 6 GB, 4 CPUs, 1920×1080, NVMe | 1428 ms | 30 ms | 1115 ms |
+| 512 MB, 2 CPUs, 2880×1800, SATA | 1437 ms | 33 ms | 526 ms |
+
+- Start-up takes about 250 ms longer than in 0.0.4 in this emulation. The four
+  test programs now also start other programs, use pipes and fill 80 MB of memory
+  each, piece by piece.
+- Memory in use at 1280×800: 7.6 MB after start-up. The shell takes 160 KB of it.
+- Idle: 99.99% of the time asleep, 1 wake-up in one second. The clock program that
+  woke every second is gone.
+- The kernel file is 1,124 KB, of which 149 KB is the new terminal font.
+
+Reliability:
+
+- 118 starts out of 118 passed all checks: 35 each with 2 and 4 processors, 16
+  each with 3, 8 and 16.
+- Two soak tests of 100 seconds ran 1,220 typed commands with pipes, background
+  programs and Ctrl+C. The kernel reported no error.
+- 25 more power cuts while programs changed files. `fsck.fat` found no damage.
+
 ## 0.0.4 (30 December 2026)
 
 Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.

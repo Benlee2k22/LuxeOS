@@ -2,20 +2,21 @@
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
-use alloc::sync::Arc;
+use alloc::sync::{Arc, Weak};
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use luxe_abi::{Error, MEMORY_LIMIT, OPEN_LIMIT};
+use luxe_abi::{Error, Info, MEMORY_LIMIT, OPEN_LIMIT, PROGRAM_LIMIT};
 use luxe_boot_protocol::elf::Elf;
 use luxe_boot_protocol::{DIRECT_MAP_BASE, PAGE_SIZE};
 
 use crate::arch::paging::{self, Kind};
 use crate::arch::{interrupts, tlb};
-use crate::files::Opened;
+use crate::files::File;
 use crate::sched::{self, Priority, Thread, Work};
+use crate::streams::{PipeReader, PipeWriter, WaitList};
 use crate::sync::SpinLock;
-use crate::{kinfo, memory, session};
+use crate::{kinfo, memory, power, timer};
 
 /// Programs live between these addresses. The last pages of the lower half stay
 /// empty, which `syscall::entry` relies on.
@@ -223,16 +224,47 @@ impl Drop for AddressSpace {
     }
 }
 
-/// Something a program has open.
-pub struct Handle {
-    pub item: Opened,
-    pub writable: bool,
+/// Something a program can read from, write to or ask about.
+pub enum Item {
+    File(File),
+    /// The contents of a folder at the moment it was opened.
+    Folder(Vec<(String, Info)>),
+    Console,
+    Reader(PipeReader),
+    Writer(PipeWriter),
+    /// Keeps what a program writes, for the kernel's own checks.
+    Text(SpinLock<String>),
+    Process(Arc<Process>),
 }
 
-#[derive(Default)]
+pub struct Handle {
+    pub item: Item,
+    pub writable: bool,
+    /// Where a file continues, for whoever does not name a place.
+    pub position: AtomicU64,
+}
+
+impl Handle {
+    pub fn new(item: Item, writable: bool) -> Arc<Self> {
+        Arc::new(Self { item, writable, position: AtomicU64::new(0) })
+    }
+}
+
 struct Handles {
     open: BTreeMap<u64, Arc<Handle>>,
     last: u64,
+}
+
+/// Everything a new program gets.
+pub struct Launch<'a> {
+    pub name: &'a str,
+    pub file: &'a [u8],
+    pub arguments: &'a str,
+    /// Input, output and errors.
+    pub streams: [Arc<Handle>; 3],
+    pub folder: String,
+    /// Ctrl+C stops it.
+    pub foreground: bool,
 }
 
 pub struct Process {
@@ -240,18 +272,29 @@ pub struct Process {
     pub name: String,
     /// The text that followed the name.
     pub arguments: String,
+    pub foreground: bool,
+    /// Where paths without a `/` at the start begin.
+    folder: SpinLock<String>,
     root: u64,
     space: SpinLock<AddressSpace>,
     handles: SpinLock<Handles>,
     threads: AtomicUsize,
+    /// Time stamp counts that its threads have run.
+    ran: AtomicU64,
     /// All threads have ended and all files are closed.
     over: AtomicBool,
+    /// Whoever waits for that.
+    watchers: WaitList,
     /// The threads must end as soon as they are about to return to the program.
     stopping: AtomicBool,
     ending: SpinLock<Option<Ending>>,
-    output: SpinLock<String>,
     members: SpinLock<Vec<Arc<Thread>>>,
 }
+
+/// All programs. They stay alive through their threads, not through this.
+static ALL: SpinLock<Vec<Weak<Process>>> = SpinLock::new(Vec::new());
+/// The program that Ctrl+C never stops.
+static SHELL: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
 pub enum StartError {
@@ -259,11 +302,55 @@ pub enum StartError {
     File(Error),
     Damaged,
     OutOfMemory,
+    TooMany,
+}
+
+/// The programs that have not ended.
+pub fn all() -> Vec<Arc<Process>> {
+    let listed: Vec<_> = ALL.lock().iter().filter_map(Weak::upgrade).collect();
+    // Whatever is dropped here must be dropped without the lock.
+    listed.into_iter().filter(|process| !process.over.load(Ordering::SeqCst)).collect()
+}
+
+pub fn set_shell(process: &Process) {
+    SHELL.store(process.id, Ordering::SeqCst);
+}
+
+/// Stops what the shell is waiting for.
+pub fn stop_foreground() {
+    let shell = SHELL.load(Ordering::SeqCst);
+    for process in all().iter().filter(|p| p.foreground && p.id != shell) {
+        process.stop(Ending::Stopped);
+    }
+}
+
+/// Stops all programs but one and waits for them, for two seconds at most.
+pub fn stop_all_except(id: u64) {
+    let limit = timer::now() + 2_000_000;
+    loop {
+        let others: Vec<_> = all().into_iter().filter(|p| p.id != id).collect();
+        if others.is_empty() || timer::now() > limit {
+            break;
+        }
+        others.iter().for_each(|process| process.stop(Ending::Stopped));
+        sched::sleep(1000);
+    }
 }
 
 impl Process {
     /// Loads a program and starts it.
-    pub fn start(name: &str, file: &[u8], arguments: &str) -> Result<Arc<Self>, StartError> {
+    pub fn start(launch: Launch) -> Result<Arc<Self>, StartError> {
+        let Launch { name, file, arguments, streams, folder, foreground } = launch;
+        if power::is_stopping() {
+            return Err(StartError::TooMany);
+        }
+        {
+            let mut all = ALL.lock();
+            all.retain(|process| process.strong_count() > 0);
+            if all.len() >= PROGRAM_LIMIT {
+                return Err(StartError::TooMany);
+            }
+        }
         let elf = Elf::parse(file).map_err(|_| StartError::Damaged)?;
         let mut space = AddressSpace::new().ok_or(StartError::OutOfMemory)?;
         for segment in elf.segments() {
@@ -294,17 +381,24 @@ impl Process {
             arguments: arguments.into(),
             root: space.root,
             space: SpinLock::new(space),
-            handles: SpinLock::new(Handles::default()),
+            foreground,
+            folder: SpinLock::new(folder),
+            handles: SpinLock::new(Handles {
+                open: (0..).zip(streams).collect(),
+                last: luxe_abi::ERRORS,
+            }),
+            ran: AtomicU64::new(0),
+            watchers: WaitList::new(),
             threads: AtomicUsize::new(0),
             over: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             ending: SpinLock::new(None),
-            output: SpinLock::new(String::new()),
             members: SpinLock::new(Vec::new()),
         });
         // A call would have pushed a return address, which the code expects.
         Self::start_thread(&process, elf.entry, USER_END - 8, 0)
             .map_err(|_| StartError::OutOfMemory)?;
+        ALL.lock().push(Arc::downgrade(&process));
         Ok(process)
     }
 
@@ -325,7 +419,7 @@ impl Process {
         process.threads.fetch_add(1, Ordering::SeqCst);
         let owner = Some(process.clone());
         let work = Work::Program { code, stack, value };
-        match sched::start(&process.name, Priority::Normal, owner, work) {
+        match sched::start(Priority::Normal, owner, work) {
             Some(thread) => {
                 let id = thread.id;
                 process.members.lock().push(thread.clone());
@@ -365,13 +459,37 @@ impl Process {
         self.ending.lock().clone()
     }
 
-    pub fn output(&self) -> String {
-        self.output.lock().clone()
+    /// Waits until the program is over.
+    pub fn wait(&self) -> Result<Ending, Error> {
+        self.watchers.wait_for(|| self.ending())
     }
 
-    pub fn print(&self, text: &str) {
-        *self.output.lock() = text.into();
-        session::notify();
+    pub fn threads(&self) -> usize {
+        self.threads.load(Ordering::Relaxed)
+    }
+
+    /// Bytes of memory in use.
+    pub fn memory(&self) -> u64 {
+        self.space.lock().pages * PAGE_SIZE
+    }
+
+    /// Microseconds of processor time.
+    pub fn time(&self) -> u64 {
+        timer::micros(self.ran.load(Ordering::Relaxed))
+    }
+
+    /// Adds time stamp counts that a thread has run.
+    pub fn charge(&self, ticks: u64) {
+        self.ran.fetch_add(ticks, Ordering::Relaxed);
+    }
+
+    pub fn folder(&self) -> String {
+        self.folder.lock().clone()
+    }
+
+    pub fn set_folder(&self, path: String) {
+        let old = core::mem::replace(&mut *self.folder.lock(), path);
+        drop(old);
     }
 
     pub fn read(&self, address: u64, into: &mut [u8]) -> Result<(), Error> {
@@ -383,11 +501,10 @@ impl Process {
     }
 
     /// Keeps something open for the program and returns its number.
-    pub fn add_handle(&self, handle: Handle) -> Result<u64, Error> {
-        // Closing takes time, so it must happen after the lock opens again.
-        let handle = Arc::new(handle);
+    pub fn add_handle(&self, handle: Arc<Handle>) -> Result<u64, Error> {
         let mut handles = self.handles.lock();
         if handles.open.len() >= OPEN_LIMIT {
+            // Closing takes time, so it must happen after the lock opens again.
             drop(handles);
             return Err(Error::BadHandle);
         }
@@ -426,16 +543,13 @@ pub fn end_thread() -> ! {
         if let Some(process) = &thread.process {
             process.members.lock().retain(|member| member.id != thread.id);
             if process.threads.fetch_sub(1, Ordering::SeqCst) == 1 {
-                let handles = core::mem::take(&mut *process.handles.lock());
+                let handles = core::mem::take(&mut process.handles.lock().open);
                 drop(handles);
                 process.ending.lock().get_or_insert(Ending::Finished(0));
                 process.over.store(true, Ordering::SeqCst);
                 let ending = process.ending();
                 kinfo!("program {} ({}): {ending:?}", process.id, process.name);
-                // What a program prints may be private, so it stays out of the log.
-                #[cfg(feature = "input-test")]
-                kinfo!("output of {}: {}", process.name, process.output());
-                session::notify();
+                process.watchers.wake_all();
             }
         }
     }

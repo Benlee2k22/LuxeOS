@@ -8,14 +8,17 @@
 
 mod date;
 mod files;
+mod start;
 
 pub use date::Date;
-pub use files::Info;
+pub use files::{Info, Kind};
+pub use start::Start;
 
 /// Ends the program with all its threads. Values: exit code.
 pub const EXIT: u64 = 0;
-/// Shows a line of text. Values: address, length.
-pub const PRINT: u64 = 1;
+/// Copies a text about the system. Values: a `REPORT_` number, address, length.
+/// Returns the full length. If that is more than asked for, ask again.
+pub const REPORT: u64 = 1;
 /// Waits. Values: microseconds.
 pub const SLEEP: u64 = 2;
 /// Lets other threads run first.
@@ -68,19 +71,86 @@ pub const REMOVE: u64 = 20;
 /// Renames or moves. Values: address and length of the old and the new path.
 pub const RENAME: u64 = 21;
 
+// Streams and other programs. Every program starts with three handles.
+
+pub const INPUT: u64 = 0;
+pub const OUTPUT: u64 = 1;
+pub const ERRORS: u64 = 2;
+
+/// As an offset for `READ` and `WRITE`: continue where the last call through
+/// this handle ended. The console and pipes ignore the offset.
+pub const CONTINUE: u64 = u64::MAX;
+
+/// Creates a pipe. Values: address for two handles, one to read from and one to
+/// write to. Reading returns 0 when nobody can write any more.
+pub const PIPE: u64 = 22;
+/// Starts a program. Values: address of a `Start`. Returns a handle for `WAIT`.
+pub const START: u64 = 23;
+/// Waits until a program has ended. Values: handle, address and size of a buffer
+/// of at least `LONGEST_ENDING`. Writes how it ended (`FINISHED`, `CRASHED` or
+/// `STOPPED`), the exit code as an `i32`, and the reason for a crash. Returns
+/// the length of all that.
+pub const WAIT: u64 = 24;
+/// Ends another program. Values: its number.
+pub const STOP: u64 = 25;
+/// Copies the path of the current folder. Values: address, length. Returns the
+/// length of the path.
+pub const FOLDER: u64 = 26;
+/// Changes the current folder. Values: address and length of the path.
+pub const SET_FOLDER: u64 = 27;
+/// Values: a `CONSOLE_` number. Returns columns times 65,536 plus rows.
+pub const CONSOLE: u64 = 28;
+/// Ends all programs and turns the computer off or restarts it. Values: a
+/// `POWER_` number. Does not return.
+pub const POWER: u64 = 29;
+/// Returns the seconds since the start of 1970, in local time.
+pub const DATE: u64 = 30;
+
+/// Name and value per line, separated by a tab.
+pub const REPORT_SYSTEM: u64 = 0;
+/// Address and description of each device.
+pub const REPORT_DEVICES: u64 = 1;
+/// Per program: number, threads, bytes of memory, microseconds of processor
+/// time, `front` or `back`, name, arguments.
+pub const REPORT_PROGRAMS: u64 = 2;
+/// The latest lines of the kernel log.
+pub const REPORT_LOG: u64 = 3;
+
+/// Only ask for the size.
+pub const CONSOLE_SIZE: u64 = 0;
+/// The console offers simple editing and gives programs whole lines. Ctrl+C
+/// stops the programs in the foreground, Ctrl+D ends the input.
+pub const CONSOLE_LINES: u64 = 1;
+/// Programs get every key at once, special ones as control sequences.
+pub const CONSOLE_KEYS: u64 = 2;
+
+pub const POWER_OFF: u64 = 0;
+pub const POWER_RESTART: u64 = 1;
+
+pub const FINISHED: u8 = 0;
+pub const CRASHED: u8 = 1;
+pub const STOPPED: u8 = 2;
+
+/// Ctrl+C does not stop the program.
+pub const START_IN_BACKGROUND: u64 = 1;
+
 /// The file will be changed. Without this, it can only be read.
 pub const OPEN_WRITE: u64 = 1;
 /// Creates the file if it is missing. Needs `OPEN_WRITE`.
 pub const OPEN_CREATE: u64 = 2;
+/// `CONTINUE` starts at the end of the file.
+pub const OPEN_AT_END: u64 = 4;
 
-pub const LONGEST_ARGUMENTS: usize = 400;
+pub const LONGEST_ARGUMENTS: usize = 2000;
+pub const LONGEST_ENDING: usize = 256;
+/// Most programs at the same time.
+pub const PROGRAM_LIMIT: usize = 256;
 pub const LONGEST_PATH: usize = 1024;
 /// Names have at most 255 UTF-16 units, each up to three bytes.
 pub const LONGEST_ITEM: usize = Info::SIZE + 255 * 3;
 /// Most files and folders one program can have open.
 pub const OPEN_LIMIT: usize = 64;
 
-pub const LONGEST_TEXT: usize = 200;
 /// Most memory one program may use.
 pub const MEMORY_LIMIT: u64 = 64 * 1024 * 1024;
 
@@ -112,10 +182,14 @@ pub enum Error {
     DiskProblem = -14,
     /// There is no such handle, or too many are open.
     BadHandle = -15,
+    /// Nobody reads from the pipe any more.
+    Closed = -16,
+    NotAProgram = -17,
+    TooManyPrograms = -18,
 }
 
 impl Error {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 18] = [
         Self::UnknownCall,
         Self::BadAddress,
         Self::BadValue,
@@ -131,6 +205,9 @@ impl Error {
         Self::TooLarge,
         Self::DiskProblem,
         Self::BadHandle,
+        Self::Closed,
+        Self::NotAProgram,
+        Self::TooManyPrograms,
     ];
 
     pub fn from_result(result: i64) -> Result<u64, Error> {
@@ -160,6 +237,9 @@ impl core::fmt::Display for Error {
             Self::TooLarge => "it is too large",
             Self::DiskProblem => "the disk has a problem",
             Self::BadHandle => "too many files are open, or this one is not",
+            Self::Closed => "nobody reads the output",
+            Self::NotAProgram => "it is not a program",
+            Self::TooManyPrograms => "too many programs are running",
         })
     }
 }

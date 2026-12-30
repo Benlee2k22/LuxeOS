@@ -21,6 +21,9 @@
 | 15 | Each disk handles one request at a time. | Phase 14 |
 | 16 | FAT32 has no permissions, so every program can change every file outside `/system`. Files are limited to 4 GB. | Own filesystem or permissions, to be decided with Phase 10 |
 | 17 | Dates use the computer's clock as it is, without time zones. | Phase 8, settings |
+| 18 | Combined characters, emoji and scripts such as Arabic or Chinese are not shown. The terminal has Latin letters. | Phase 6, font rendering |
+| 19 | When a program in the background writes while a command of several rows is being typed, the first rows of that command stay on the screen. | Phase 8, terminal app |
+| 20 | `search`, `count` and `write` read their whole input into memory, so 64 MB is the limit. | When it matters |
 
 ## Fixed
 

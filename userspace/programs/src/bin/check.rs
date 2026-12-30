@@ -3,12 +3,20 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
+use alloc::format;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
 use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use luxe_sdk::files::{File, Folder, create_folder, remove, rename};
+use luxe_sdk::files::{File, create_folder, list, remove, rename};
+use luxe_sdk::programs::{Ending, Program};
+use luxe_sdk::streams::{ERRORS, OUTPUT, pipe};
 use luxe_sdk::{
-    Arguments, Error, abi, call, exit, map, print, process_id, sleep, start_thread, time, unmap,
+    Error, abi, arguments, call, exit, map, print, process_id, sleep, start_thread, time, unmap,
 };
 
 luxe_sdk::program!(main);
@@ -25,7 +33,7 @@ fn check(number: i32, passed: bool) {
 }
 
 fn main() {
-    let value = Arguments::get().next_number().unwrap_or(0);
+    let value = arguments().next().and_then(|word| word.parse().ok()).unwrap_or(0);
     // Copies run at the same time. Each must only ever see its own value.
     MINE.store(value, Ordering::SeqCst);
     let me = process_id();
@@ -59,7 +67,7 @@ fn main() {
     for address in [0, 0xffff_ffff_8000_0000, 0xffff_8000_0000_0000, u64::MAX - 4, 0x7fff_ffff_f000]
     {
         // SAFETY: these calls only read, and the kernel must refuse them.
-        let result = unsafe { call(abi::PRINT, [address, 16, 0, 0]) };
+        let result = unsafe { call(abi::WRITE, [abi::OUTPUT, 0, address, 16]) };
         check(10, result == Err(Error::BadAddress));
     }
     // SAFETY: the kernel must refuse unknown numbers without any effect.
@@ -74,52 +82,31 @@ fn main() {
         sleep(500);
     }
     check_files(value);
+    check_heap();
+    check_programs(value);
     print!("All checks passed");
-}
-
-/// A path made of a folder, a word and a number.
-struct Path([u8; 64], usize);
-
-impl Path {
-    fn new(parts: core::fmt::Arguments) -> Self {
-        let mut path = Self([0; 64], 0);
-        let _ = core::fmt::write(&mut path, parts);
-        path
-    }
-    fn as_str(&self) -> &str {
-        core::str::from_utf8(&self.0[..self.1]).unwrap_or("")
-    }
-}
-
-impl core::fmt::Write for Path {
-    fn write_str(&mut self, text: &str) -> core::fmt::Result {
-        let place = self.0.get_mut(self.1..self.1 + text.len()).ok_or(core::fmt::Error)?;
-        place.copy_from_slice(text.as_bytes());
-        self.1 += text.len();
-        Ok(())
-    }
 }
 
 fn check_files(value: u64) {
     const FILES: u64 = 8;
     let me = process_id();
-    let folder = Path::new(format_args!("/temporary/check {me}"));
-    let file = |n: u64| Path::new(format_args!("/temporary/Check {me}/number {n}"));
-    check(20, create_folder(folder.as_str()).is_ok());
-    check(21, create_folder(folder.as_str()) == Err(Error::AlreadyExists));
+    let folder = format!("/temporary/check {me}");
+    let file = |n: u64| format!("/temporary/Check {me}/number {n}");
+    check(20, create_folder(&folder).is_ok());
+    check(21, create_folder(&folder) == Err(Error::AlreadyExists));
 
     // Every copy of this program writes something else at the same time.
     let Ok(data) = map(20_000) else { return check(22, false) };
     for n in 0..FILES {
         data.iter_mut().enumerate().for_each(|(i, b)| *b = (i as u64 * 31 + n + value * 8) as u8);
-        let Ok(new) = File::change(file(n).as_str()) else { return check(23, false) };
+        let Ok(new) = File::change(&file(n)) else { return check(23, false) };
         check(24, new.write(100, data).is_ok());
         check(25, new.close().is_ok());
     }
     let Ok(back) = map(20_200) else { return check(26, false) };
     for n in 0..FILES {
-        let Ok(old) = File::open(file(n).as_str()) else { return check(27, false) };
-        check(28, old.info().is_ok_and(|info| info.size == 20_100 && !info.folder));
+        let Ok(old) = File::open(&file(n)) else { return check(27, false) };
+        check(28, old.info().is_ok_and(|info| info.size == 20_100 && !info.is_folder()));
         check(29, old.read(0, back) == Ok(20_100));
         let expected = |i: usize| ((i - 100) as u64 * 31 + n + value * 8) as u8;
         let same = |(i, &b): (usize, &u8)| b == if i < 100 { 0 } else { expected(i) };
@@ -127,22 +114,19 @@ fn check_files(value: u64) {
         check(31, old.write(0, b"x") == Err(Error::ReadOnly));
     }
 
-    let Ok(mut contents) = Folder::open(folder.as_str()) else { return check(32, false) };
-    let mut count = 0;
-    while let Ok(Some((name, info))) = contents.next_item() {
-        check(33, name.starts_with("number ") && info.size == 20_100);
-        count += 1;
-    }
+    let Ok(contents) = list(&folder) else { return check(32, false) };
+    check(33, contents.iter().all(|(n, i)| n.starts_with("number ") && i.size == 20_100));
+    let count = contents.len() as u64;
     check(34, count == FILES);
-    check(35, remove(folder.as_str()) == Err(Error::NotEmpty));
-    let moved = Path::new(format_args!("/temporary/moved {me}"));
-    check(36, rename(file(0).as_str(), moved.as_str()).is_ok());
-    check(37, File::open(file(0).as_str()).err() == Some(Error::NotFound));
-    check(38, remove(moved.as_str()).is_ok());
+    check(35, remove(&folder) == Err(Error::NotEmpty));
+    let moved = format!("/temporary/moved {me}");
+    check(36, rename(&file(0), &moved).is_ok());
+    check(37, File::open(&file(0)).err() == Some(Error::NotFound));
+    check(38, remove(&moved).is_ok());
     for n in 1..FILES {
-        check(39, remove(file(n).as_str()).is_ok());
+        check(39, remove(&file(n)).is_ok());
     }
-    check(40, remove(folder.as_str()).is_ok());
+    check(40, remove(&folder).is_ok());
 
     // What must not be possible.
     check(41, File::change("/system/kernel.elf").err() == Some(Error::ReadOnly));
@@ -164,8 +148,53 @@ fn check_files(value: u64) {
     check(46, unsafe { call(abi::CLOSE, [9999, 0, 0, 0]) } == Err(Error::BadHandle));
 
     // Leave a file open. The kernel has to close it.
-    let left = Path::new(format_args!("/temporary/left {me}"));
-    let Ok(left) = File::change(left.as_str()) else { return check(47, false) };
+    let left = format!("/temporary/left {me}");
+    let Ok(left) = File::change(&left) else { return check(47, false) };
     check(48, left.write(0, b"still open").is_ok());
     core::mem::forget(left);
+}
+
+fn check_heap() {
+    let mut texts: Vec<String> = (0..2000).map(|n| format!("text {n}")).collect();
+    texts.retain(|text| text.len() % 2 == 0);
+    // Moves several times, at last to a block of its own from the kernel.
+    let numbers: Vec<u64> = (0..200_000).collect();
+    check(60, texts.iter().all(|text| text.starts_with("text ") && text.len() % 2 == 0));
+    check(61, numbers.iter().enumerate().all(|(index, &number)| index as u64 == number));
+    drop(numbers);
+    // Without reuse, this would exceed the limit for one program.
+    for size in 0..80 {
+        let block = vec![size as u8; 1 << 20];
+        check(62, block[size * 5000] == size as u8);
+    }
+}
+
+/// Starts other programs and talks to them.
+fn check_programs(value: u64) {
+    let echo = |arguments: &str| -> Result<(Vec<u8>, Ending), Error> {
+        let (reader, writer) = pipe()?;
+        let streams = [reader.stream(), writer.stream(), ERRORS];
+        let program = Program::start("/system/programs/echo", arguments, streams, false)?;
+        // Otherwise the pipe would never end.
+        drop(writer);
+        let text = reader.stream().read_to_end()?;
+        Ok((text, program.wait()?))
+    };
+    let expected = format!("copy {value} \"of\" check\n").into_bytes();
+    let answer = echo(&format!("copy \"{value} \"\"of\"\"\"   check"));
+    check(70, answer == Ok((expected, Ending::Finished(0))));
+
+    let start = |name: &str, arguments: &str| {
+        Program::start(name, arguments, [OUTPUT; 3], false).and_then(|program| program.wait())
+    };
+    let crashed = start("/system/programs/crash", "9");
+    check(71, matches!(crashed, Ok(Ending::Crashed(reason)) if reason == "invalid instruction"));
+    check(72, start("/system/programs/none", "") == Err(Error::NotFound));
+    check(73, start("/system/programs", "") == Err(Error::WrongKind));
+    check(74, start("/settings/starts.txt", "") == Err(Error::NotAProgram));
+    check(75, start("/system/programs/show", "/none") == Ok(Ending::Finished(1)));
+
+    let Ok((reader, writer)) = pipe() else { return check(76, false) };
+    drop(reader);
+    check(77, writer.stream().write(b"nobody") == Err(Error::Closed));
 }

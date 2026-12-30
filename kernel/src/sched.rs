@@ -9,7 +9,6 @@
 
 use alloc::boxed::Box;
 use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
@@ -42,7 +41,6 @@ pub enum Work {
 
 pub struct Thread {
     pub id: u64,
-    name: String,
     /// `None` for threads of the kernel itself.
     pub process: Option<Arc<Process>>,
     priority: Priority,
@@ -109,7 +107,6 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
 impl Thread {
     fn new(
-        name: &str,
         priority: Priority,
         process: Option<Arc<Process>>,
         stack: Option<KernelStack>,
@@ -120,7 +117,6 @@ impl Thread {
         let saved = top.map_or(0, |top| unsafe { switch::prepare_stack(top, begin) });
         Arc::new(Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
-            name: name.into(),
             process,
             priority,
             stack,
@@ -198,7 +194,7 @@ enum Request {
 ///
 /// May be called once, on the boot stack, before any thread exists.
 pub unsafe fn init() {
-    let idle = Thread::new("idle", Priority::Low, None, None, None);
+    let idle = Thread::new(Priority::Low, None, None, None);
     let mut scheduler = Scheduler {
         threads: BTreeMap::new(),
         queue: RunQueue::new(),
@@ -209,7 +205,7 @@ pub unsafe fn init() {
     };
     add_processor(&mut scheduler, idle);
     *SCHEDULER.lock() = Some(scheduler);
-    let cleaner = spawn("cleaner", Priority::Normal, clean_up);
+    let cleaner = spawn(Priority::Normal, clean_up);
     with(|s| s.cleaner = Some(cleaner));
 }
 
@@ -231,7 +227,7 @@ fn add_processor(scheduler: &mut Scheduler, idle: Arc<Thread>) {
 
 /// Prepares the idle thread for a processor that will start on `stack`.
 pub fn prepare_processor(index: usize, stack: KernelStack) {
-    let idle = Thread::new("idle", Priority::Low, None, Some(stack), None);
+    let idle = Thread::new(Priority::Low, None, Some(stack), None);
     with(|s| {
         assert!(s.processors.len() == index, "processors must start one after another");
         s.prepared.clear();
@@ -262,20 +258,14 @@ fn with<R>(action: impl FnOnce(&mut Scheduler) -> R) -> R {
 }
 
 /// Starts a thread of the kernel itself.
-pub fn spawn(name: &str, priority: Priority, work: impl FnOnce() + Send + 'static) -> Arc<Thread> {
-    start(name, priority, None, Work::Kernel(Box::new(work)))
-        .expect("no memory for a kernel thread")
+pub fn spawn(priority: Priority, work: impl FnOnce() + Send + 'static) -> Arc<Thread> {
+    start(priority, None, Work::Kernel(Box::new(work))).expect("no memory for a kernel thread")
 }
 
 /// Starts a thread. Returns `None` if there is no memory for its stack.
-pub fn start(
-    name: &str,
-    priority: Priority,
-    process: Option<Arc<Process>>,
-    work: Work,
-) -> Option<Arc<Thread>> {
+pub fn start(priority: Priority, process: Option<Arc<Process>>, work: Work) -> Option<Arc<Thread>> {
     let stack = KernelStack::new(memory::STACK_PAGES)?;
-    let thread = Thread::new(name, priority, process, Some(stack), Some(work));
+    let thread = Thread::new(priority, process, Some(stack), Some(work));
     with(|s| {
         s.add(thread.clone(), State::Ready);
         s.make_ready(thread.id);
@@ -413,6 +403,9 @@ fn choose(
     slot.since = stamp;
     slot.ran += used;
     slot.clock += slot.thread.priority.charge(timer::micros(used));
+    if let Some(process) = &slot.thread.process {
+        process.charge(used);
+    }
     let old_thread = Arc::as_ptr(&slot.thread);
     let old_clock = slot.clock;
 
@@ -565,16 +558,5 @@ pub fn usage() -> Usage {
         threads: idle.1,
         idle: timer::micros(idle.0),
         wake_ups: percpu::all().map(|cpu| cpu.wake_ups.load(Ordering::Relaxed)).sum(),
-    }
-}
-
-/// Writes the list of threads to the kernel log.
-pub fn log_threads() {
-    let lines: Vec<_> = with(|s| {
-        let line = |slot: &Slot| (slot.thread.id, slot.thread.name.clone(), slot.ran);
-        s.threads.values().map(line).collect()
-    });
-    for (id, name, ran) in lines {
-        crate::kinfo!("thread {id}: {name}, ran {} us", timer::micros(ran));
     }
 }

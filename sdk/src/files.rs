@@ -1,12 +1,25 @@
 //! Files and folders.
 
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
 use luxe_abi::{self as abi, Error, Info, LONGEST_ITEM};
 
 use crate::{call, harmless};
 
-struct Handle(u64);
+/// Something that is open. Closes when it is dropped.
+pub struct Handle(u64);
 
 impl Handle {
+    pub(crate) fn from_number(number: u64) -> Self {
+        Self(number)
+    }
+
+    pub(crate) fn number(&self) -> u64 {
+        self.0
+    }
+
     fn open(path: &str, options: u64) -> Result<Self, Error> {
         harmless(abi::OPEN, [path.as_ptr() as u64, path.len() as u64, options, 0]).map(Self)
     }
@@ -30,6 +43,17 @@ impl File {
     /// Old contents stay. [`File::set_size`] removes them.
     pub fn change(path: &str) -> Result<Self, Error> {
         Handle::open(path, abi::OPEN_WRITE | abi::OPEN_CREATE).map(Self)
+    }
+
+    /// Opens a file for writing at its end, and creates it if it is missing.
+    pub fn append(path: &str) -> Result<Self, Error> {
+        let options = abi::OPEN_WRITE | abi::OPEN_CREATE | abi::OPEN_AT_END;
+        Handle::open(path, options).map(Self)
+    }
+
+    /// The handle, to use the file as a stream.
+    pub fn handle(&self) -> &Handle {
+        &self.0
     }
 
     /// Fills `into` from a place in the file. Returns fewer bytes than that only
@@ -80,30 +104,51 @@ impl File {
     }
 }
 
-/// The contents of a folder at the moment it was opened.
-pub struct Folder {
-    handle: Handle,
-    next: u64,
-    buffer: [u8; LONGEST_ITEM],
-}
-
-impl Folder {
-    pub fn open(path: &str) -> Result<Self, Error> {
-        Ok(Self { handle: Handle::open(path, 0)?, next: 0, buffer: [0; LONGEST_ITEM] })
-    }
-
-    /// Returns the next item, or `None` after the last one.
-    pub fn next_item(&mut self) -> Result<Option<(&str, Info)>, Error> {
+/// Lists a folder: names and descriptions.
+pub fn list(path: &str) -> Result<Vec<(String, Info)>, Error> {
+    let handle = Handle::open(path, 0)?;
+    let mut items = Vec::new();
+    let mut buffer = vec![0; LONGEST_ITEM];
+    loop {
         let values =
-            [self.handle.0, self.next, self.buffer.as_mut_ptr() as u64, LONGEST_ITEM as u64];
+            [handle.0, items.len() as u64, buffer.as_mut_ptr() as u64, buffer.len() as u64];
         // SAFETY: the kernel only writes into the buffer.
         let length = unsafe { call(abi::LIST, values) }? as usize;
-        self.next += 1;
-        let Some((info, rest)) = self.buffer.split_first_chunk() else { return Ok(None) };
-        let Some(name_length) = length.checked_sub(Info::SIZE) else { return Ok(None) };
-        let name = rest.get(..name_length).ok_or(Error::BadValue)?;
-        Ok(Some((core::str::from_utf8(name).unwrap_or("?"), Info::from_bytes(info))))
+        let Some((info, name)) = buffer[..length].split_first_chunk() else { return Ok(items) };
+        items.push((String::from_utf8_lossy(name).into_owned(), Info::from_bytes(info)));
     }
+}
+
+/// Describes what is at a path.
+pub fn info(path: &str) -> Result<Info, Error> {
+    File::open(path)?.info()
+}
+
+/// Reads a whole file.
+pub fn read(path: &str) -> Result<Vec<u8>, Error> {
+    let file = File::open(path)?;
+    let info = file.info()?;
+    if info.is_folder() {
+        return Err(Error::WrongKind);
+    }
+    let mut bytes = vec![0; usize::try_from(info.size).map_err(|_| Error::TooLarge)?];
+    let length = file.read(0, &mut bytes)?;
+    bytes.truncate(length);
+    Ok(bytes)
+}
+
+/// The folder where paths without a `/` at the start begin.
+pub fn current_folder() -> Result<String, Error> {
+    let mut bytes = vec![0; abi::LONGEST_PATH];
+    // SAFETY: the kernel only writes into the buffer.
+    let length =
+        unsafe { call(abi::FOLDER, [bytes.as_mut_ptr() as u64, bytes.len() as u64, 0, 0]) }?;
+    bytes.truncate(length as usize);
+    String::from_utf8(bytes).map_err(|_| Error::BadName)
+}
+
+pub fn set_current_folder(path: &str) -> Result<(), Error> {
+    harmless(abi::SET_FOLDER, [path.as_ptr() as u64, path.len() as u64, 0, 0]).map(|_| ())
 }
 
 pub fn create_folder(path: &str) -> Result<(), Error> {

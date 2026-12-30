@@ -103,8 +103,11 @@ fn target_folder() -> PathBuf {
 }
 
 /// The programs that go on the disk image, from `userspace/programs`.
-const PROGRAMS: [&str; 10] =
-    ["check", "clock", "crash", "delete", "folder", "list", "primes", "rename", "show", "write"];
+const PROGRAMS: [&str; 23] = [
+    "check", "copy", "count", "crash", "date", "delete", "devices", "echo", "find", "folder",
+    "list", "log", "move", "primes", "programs", "restart", "search", "shell", "show", "shutdown",
+    "stop", "system", "write",
+];
 
 /// Builds everything and puts them on a disk image.
 ///
@@ -185,6 +188,8 @@ fn check() -> Result<()> {
         "luxe-memory",
         "luxe-pci",
         "luxe-scheduler",
+        "luxe-shell",
+        "luxe-terminal",
         "xtask",
     ];
     execute(cargo().arg("test").args(libraries.iter().flat_map(|name| ["--package", name])))?;
@@ -211,4 +216,16 @@ fn check() -> Result<()> {
             .args(libraries.iter().flat_map(|name| ["--package", name]))
             .args(["--", "-D", "warnings"]),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_command_has_a_program() {
+        for command in luxe_shell::COMMANDS {
+            assert!(command.built_in != PROGRAMS.contains(&command.name), "{}", command.name);
+        }
+    }
 }

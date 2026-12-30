@@ -6,14 +6,17 @@
 use core::arch::asm;
 use core::hint::black_box;
 
-use luxe_sdk::{Arguments, print};
+use luxe_sdk::{arguments, print};
 
 luxe_sdk::program!(main);
 
 static mut DATA: [u8; 16] = [0xc3; 16];
 
 fn main() {
-    let rule = Arguments::get().next_number().unwrap_or(0);
+    let rule = match arguments().next().map(|word| word.parse()) {
+        Some(Ok(rule)) => rule,
+        _ => luxe_sdk::fail!("Which rule? For example: crash 0"),
+    };
     print!("Breaking rule {rule}");
     // SAFETY: not safe at all. That is the point of this program.
     unsafe {

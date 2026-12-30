@@ -15,14 +15,16 @@ members = [
     "scripts/xtask",
     "sdk",
     "sdk/abi",
+    "terminal",
     "userspace/programs",
+    "userspace/shell",
 ]
 # A bare `cargo build` only builds the host-side build tool. The bootloader and
 # kernel need their own targets and are built through `cargo xtask`.
 default-members = ["scripts/xtask"]
 
 [workspace.package]
-version = "0.0.4"
+version = "0.0.5"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-only"
@@ -41,6 +43,8 @@ luxe-memory = { path = "memory" }
 luxe-pci = { path = "drivers/pci" }
 luxe-scheduler = { path = "scheduler" }
 luxe-sdk = { path = "sdk" }
+luxe-shell = { path = "userspace/shell" }
+luxe-terminal = { path = "terminal" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

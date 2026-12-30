@@ -1,7 +1,7 @@
 //! Boots Luxe OS in QEMU without a window and checks what really happened.
 
 use std::net::TcpListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::time::{Duration, Instant};
 
@@ -82,6 +82,7 @@ pub fn run() -> Result<()> {
 
     check_input()?;
     check_persistence()?;
+    check_power()?;
 
     // Each kind of fatal error must end in a report with the right reason.
     for (feature, reason) in [
@@ -156,12 +157,21 @@ fn check_boot(machine: &Machine, report: &Report) -> Result<()> {
     Ok(())
 }
 
-/// Types a line on the virtual keyboard. `|` stands for Enter.
+/// Types on the virtual keyboard, which has the United Kingdom layout.
 fn type_text(qmp: &mut Qmp, text: &str) -> Result<()> {
     for c in text.chars() {
         let keys = match c {
             ' ' => "spc".into(),
-            '|' => "ret".into(),
+            ';' => "semicolon".into(),
+            '\n' => "ret".into(),
+            '\t' => "tab".into(),
+            '|' => "shift-less".into(),
+            '>' => "shift-dot".into(),
+            '*' => "shift-8".into(),
+            '&' => "shift-7".into(),
+            '"' => "shift-2".into(),
+            '-' => "minus".into(),
+            '^' => "ctrl-c".into(),
             '/' => "slash".into(),
             '.' => "dot".into(),
             '£' => "shift-3".into(),
@@ -191,35 +201,34 @@ fn wait_for_text(log: &Path, text: &str) -> Result<()> {
 fn check_input() -> Result<()> {
     let disk = build_image(&["input-test"])?;
     let actions: Actions = |qmp, log| {
-        type_text(qmp, "Luxe £23<|")?;
-        wait_for_text(log, "input: Luxe £2\r\n")?;
-        // The primes below one billion, counted on all processors, while other
-        // programs crash.
-        type_text(qmp, "primes|")?;
-        for rule in [0, 2, 5, 8] {
-            type_text(qmp, &format!("crash {rule}|"))?;
+        for (keys, answer) in [
+            ("echo Luxe £23<\n", "screen: Luxe £2\r\n"),
+            // The primes below one billion, counted on all processors, while
+            // other programs crash.
+            ("primes &\n", "screen: primes runs in the background"),
+            ("crash 0\n", "screen: crash crashed: wrote to 0x8"),
+            ("crash 2\n", "screen: crash crashed: wrote to 0xffff800000100000"),
+            ("crash 5\n", "screen: crash crashed: forbidden instruction"),
+            ("crash 8\n", "screen: crash crashed: wrote to 0x7ffff"),
+            ("\n", "screen: 50,847,534 primes in"),
+            ("check 7\n", "screen: All checks passed"),
+            // Tab completes the command. Then Ctrl+C.
+            ("prim\t\n", "% with"),
+            ("^", "(primes): Some(Stopped)"),
+            ("nonsense\n", "screen: There is no command called nonsense."),
+            ("echo a\"\n", "screen: A quotation mark is missing at the end."),
+        ] {
+            type_text(qmp, keys)?;
+            if answer != "% with" {
+                wait_for_text(log, answer)?;
+            } else {
+                std::thread::sleep(Duration::from_secs(1));
+            }
         }
-        wait_for_text(log, "output of primes: 50,847,534 primes in")?;
-        type_text(qmp, "stop clock|")?;
-        wait_for_text(log, "(clock): Some(Stopped)")?;
-        type_text(qmp, "clock|check 7|")?;
-        wait_for_text(log, "output of check: All checks passed\r\n[info]")?;
         std::thread::sleep(Duration::from_secs(4));
         Ok(())
     };
     let report = boot("input", &Machine::default(), &disk, READY, actions)?;
-    for text in [
-        "page fault writing to address 0x8: nothing is there",
-        "page fault writing to address 0xffff800000100000: not allowed",
-        "general protection fault",
-        "page fault writing to address 0x7ffff",
-    ] {
-        // The start-up checks cause each of these as well.
-        if report.log.matches(text).count() < 2 {
-            return Err(format!("input: '{text}' is missing\n\n{}", report.log).into());
-        }
-    }
-
     // The last lines cover seconds in which nothing happened.
     let quiet: Vec<_> = report.log.lines().filter(|line| line.contains("idle: ")).collect();
     let [.., line] = quiet[..] else { return Err("input: no idle times in the log".into()) };
@@ -230,7 +239,8 @@ fn check_input() -> Result<()> {
         return Err(format!("input: the kernel does not sleep properly: {line}").into());
     }
     println!("passed: input");
-    for line in report.log.lines().filter(|line| line.contains("primes in")).chain([line]) {
+    for line in report.log.lines().filter(|line| line.contains("screen: 50,847,534")).chain([line])
+    {
         println!("        {}", line.trim_start_matches("[info] "));
     }
     Ok(())
@@ -245,27 +255,37 @@ fn check_persistence() -> Result<()> {
 
     let actions: Actions = |qmp, log| {
         for (command, answer) in [
-            ("folder Notes|", "output of folder: Created Notes"),
-            ("write Notes/First.txt Hello World|", "output of write: Saved Notes/First.txt, 11"),
-            ("write second.txt short lived|", "output of write: Saved second.txt"),
-            ("rename second.txt Notes/moved.txt|", "output of rename: Now called Notes/moved.txt"),
-            ("write third.txt gone|", "output of write: Saved third.txt"),
-            ("delete third.txt|", "output of delete: Deleted third.txt"),
-            ("write /system/kernel.elf x|", "Cannot write /system/kernel.elf: it cannot be"),
+            ("folder Notes", "screen: Created Notes"),
+            ("write Notes/First.txt Hello World", "screen: Saved Notes/First.txt, 12 bytes"),
+            ("write second.txt short lived", "screen: Saved second.txt"),
+            ("move second.txt Notes", "screen: second.txt is now Notes/second.txt"),
+            ("copy Notes \"Notes 2\"", "screen: Copied Notes to Notes 2, 2 files"),
+            ("delete Notes", "screen: Notes is not empty."),
+            ("delete Notes\t2/*.txt", "screen: Deleted Notes 2/second.txt"),
+            ("write /system/kernel.elf x", "screen: Cannot write /system/kernel.elf: it cannot be"),
+            ("list /system/programs | search sh > found.txt", ""),
+            ("echo more >> found.txt", ""),
+            ("count found.txt", "screen: 5 lines"),
+            ("go Notes", ""),
+            ("find first", "screen: First.txt"),
+            ("show ../notes/first.txt", "screen: Hello World"),
         ] {
-            type_text(qmp, command)?;
-            wait_for_text(log, answer)?;
+            type_text(qmp, &command.replace("Notes\t2", "\"Notes 2\""))?;
+            type_text(qmp, "\n")?;
+            if !answer.is_empty() {
+                wait_for_text(log, answer)?;
+            }
         }
         Ok(())
     };
     let first = boot("persistence-1", &machine, &image, READY, actions)?;
     let actions: Actions = |qmp, log| {
-        type_text(qmp, "show notes/first.txt|")?;
-        wait_for_text(log, "output of show: Hello World")?;
-        type_text(qmp, "list notes|")?;
-        wait_for_text(log, "output of list: 2: First.txt, moved.txt")?;
-        type_text(qmp, "list|")?;
-        wait_for_text(log, "output of list: 4: ")
+        type_text(qmp, "show notes/first.txt\n")?;
+        wait_for_text(log, "screen: Hello World")?;
+        type_text(qmp, "list notes\n")?;
+        wait_for_text(log, "screen: second.txt")?;
+        type_text(qmp, "history\n")?;
+        wait_for_text(log, "screen: count found.txt")
     };
     let second = boot("persistence-2", &machine, &image, READY, actions)?;
     for (report, starts) in [(&first, 1), (&second, 2)] {
@@ -275,7 +295,7 @@ fn check_persistence() -> Result<()> {
     }
 
     let mut disk = SparseDisk::read_raw(&image)?;
-    if image::read_file(&mut disk, "Notes/First.txt")? != b"Hello World" {
+    if image::read_file(&mut disk, "Notes/First.txt")? != b"Hello World\n" {
         return Err("persistence: the file has other contents outside of Luxe OS".into());
     }
     check_filesystems(&image)?;
@@ -320,15 +340,8 @@ fn check_idle(report: &Report) -> Result<()> {
     Ok(())
 }
 
-fn boot(
-    name: &str,
-    machine: &Machine,
-    image: &Path,
-    until: &str,
-    actions: Actions,
-) -> Result<Report> {
-    let folder = output()?;
-    let log_path = folder.join(format!("{name}.log"));
+fn start(name: &str, machine: &Machine, image: &Path) -> Result<(Running, Qmp, PathBuf)> {
+    let log_path = output()?.join(format!("{name}.log"));
     let _ = std::fs::remove_file(&log_path);
     let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
 
@@ -338,25 +351,73 @@ fn boot(
         .arg(format!("file:{}", log_path.display()))
         .args(["-qmp", &format!("tcp:127.0.0.1:{port},server=on,wait=off")])
         .stdin(Stdio::null());
-    let mut running = Running(command.spawn().map_err(|e| format!("cannot start QEMU: {e}"))?);
-    let mut qmp = Qmp::connect(port)?;
+    let running = Running(command.spawn().map_err(|e| format!("cannot start QEMU: {e}"))?);
+    Ok((running, Qmp::connect(port)?, log_path))
+}
 
+fn wait_for_start(
+    name: &str,
+    running: &mut Running,
+    qmp: &mut Qmp,
+    log_path: &Path,
+    until: &str,
+) -> Result<()> {
     let started = Instant::now();
     loop {
-        let log = std::fs::read(&log_path).unwrap_or_default();
+        let log = std::fs::read(log_path).unwrap_or_default();
         let log = String::from_utf8_lossy(&log).into_owned();
         if log.contains(until) {
-            break;
+            return Ok(());
         }
         if let Some(status) = running.0.try_wait()? {
             return Err(format!("{name}: QEMU stopped early ({status})\n\n{log}").into());
         }
         if started.elapsed() > TIMEOUT {
-            let _ = qmp.screenshot(&folder.join(format!("{name}-timeout.png")), "png");
+            let _ = qmp.screenshot(&output()?.join(format!("{name}-timeout.png")), "png");
             return Err(format!("{name}: no result after {TIMEOUT:?}\n\n{log}").into());
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Turns machines off and restarts them from the inside. QEMU says which of the
+/// two happened.
+fn check_power() -> Result<()> {
+    let image = output()?.join("persistence.img");
+    for (chipset, disk) in [("q35", "virtio-blk-pci"), ("pc", "ide-hd")] {
+        for (command, reason) in [("shutdown", "guest-shutdown"), ("restart", "guest-reset")] {
+            let machine = Machine { keep_changes: true, chipset, disk, ..Default::default() };
+            let (mut running, mut qmp, log) = start(command, &machine, &image)?;
+            wait_for_start(command, &mut running, &mut qmp, &log, READY)?;
+            // A file that is written right before must be complete.
+            type_text(&mut qmp, &format!("echo {chipset} {command} > last.txt ; {command}\n"))?;
+            let event = qmp.wait_for_stop()?;
+            if !event.contains(reason) {
+                return Err(format!("{command}: {event}").into());
+            }
+            running.0.wait()?;
+            let last = image::read_file(&mut SparseDisk::read_raw(&image)?, "last.txt")?;
+            if last != format!("{chipset} {command}\n").as_bytes() {
+                return Err(format!("{command}: the last file is not complete").into());
+            }
+        }
+    }
+    check_filesystems(&image)?;
+    println!("passed: shutdown and restart");
+    Ok(())
+}
+
+fn boot(
+    name: &str,
+    machine: &Machine,
+    image: &Path,
+    until: &str,
+    actions: Actions,
+) -> Result<Report> {
+    let folder = output()?;
+    let (mut running, mut qmp, log_path) = start(name, machine, image)?;
+
+    wait_for_start(name, &mut running, &mut qmp, &log_path, until)?;
     actions(&mut qmp, &log_path)?;
     // Let the last instructions run, so the processor reaches its halt state.
     std::thread::sleep(Duration::from_millis(500));

@@ -5,7 +5,7 @@ use core::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 use super::clock;
 use super::port::Port;
-use crate::session;
+use crate::console;
 
 const DATA: u16 = 0x60;
 const COMMAND: u16 = 0x64;
@@ -68,7 +68,7 @@ pub fn on_interrupt() {
             QUEUE.push(byte);
         }
     }
-    session::notify();
+    console::notify();
 }
 
 pub fn next_byte() -> Option<u8> {

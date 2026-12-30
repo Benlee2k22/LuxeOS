@@ -2,34 +2,38 @@
 #![no_std]
 #![no_main]
 
-use luxe_sdk::files::Folder;
-use luxe_sdk::{Arguments, TextLine, fail, print};
+extern crate alloc;
+
+use core::fmt::Write;
+
+use luxe_programs::{pad, size};
+use luxe_sdk::streams::{OUTPUT, Writer};
+use luxe_sdk::{abi::Date, arguments, fail, files, print};
 
 luxe_sdk::program!(main);
 
 fn main() {
-    let mut arguments = Arguments::get();
-    let path = arguments.next_word().unwrap_or("/");
-    let mut folder = match Folder::open(path) {
-        Ok(folder) => folder,
+    let path = arguments().next().unwrap_or_default();
+    let mut items = match files::list(&path) {
+        Ok(items) => items,
         Err(e) => fail!("Cannot list {path}: {e}"),
     };
-    let mut names = TextLine::new();
-    let mut count = 0;
-    loop {
-        match folder.next_item() {
-            Ok(Some((name, info))) => {
-                let before = if count == 0 { "" } else { ", " };
-                let after = if info.folder { "/" } else { "" };
-                names.push(format_args!("{before}{name}{after}"));
-                count += 1;
-            }
-            Ok(None) => break,
-            Err(e) => fail!("Cannot list {path}: {e}"),
-        }
+    if items.is_empty() {
+        return print!("The folder is empty");
     }
-    match count {
-        0 => print!("The folder is empty"),
-        _ => print!("{count}: {}", names.as_str()),
+    // Folders first, then by name.
+    items.sort_by_key(|(name, info)| (!info.is_folder(), name.to_lowercase()));
+    let style = OUTPUT.is_console();
+    let (accent, quiet, normal) =
+        if style { ("\x1b[95m", "\x1b[2m", "\x1b[0m") } else { ("", "", "") };
+    let widest = items.iter().map(|(name, _)| name.chars().count() + 1).max().unwrap_or(0);
+    let mut out = Writer::new(OUTPUT);
+    for (name, info) in &items {
+        let (color, mark) = if info.is_folder() { (accent, "/") } else { ("", "") };
+        let bytes = if info.is_folder() { "".into() } else { size(info.size) };
+        let gap = pad(widest.min(40), name.chars().count() + mark.len());
+        let date = Date::from_seconds(info.modified);
+        let _ =
+            writeln!(out, "{color}{name}{mark}{normal}{gap}  {quiet}{bytes:>9}  {date}{normal}");
     }
 }

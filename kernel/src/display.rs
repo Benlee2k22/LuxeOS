@@ -27,6 +27,7 @@ pub struct Fonts {
     pub title: Font<'static>,
     pub body: Font<'static>,
     pub strong: Font<'static>,
+    pub mono: Font<'static>,
 }
 
 /// The logo from `assets/logo`, ready to draw.
@@ -62,9 +63,19 @@ macro_rules! font {
 impl Fonts {
     fn load(scale: i32) -> Self {
         if scale == 1 {
-            Self { title: font!("title"), body: font!("body"), strong: font!("strong") }
+            Self {
+                title: font!("title"),
+                body: font!("body"),
+                strong: font!("strong"),
+                mono: font!("mono"),
+            }
         } else {
-            Self { title: font!("title-2x"), body: font!("body-2x"), strong: font!("strong-2x") }
+            Self {
+                title: font!("title-2x"),
+                body: font!("body-2x"),
+                strong: font!("strong-2x"),
+                mono: font!("mono-2x"),
+            }
         }
     }
 }
