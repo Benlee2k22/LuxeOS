@@ -9,6 +9,7 @@ if not defined QEMU if exist "%ProgramFiles%\qemu\qemu-system-x86_64.exe" set "Q
 if not defined QEMU for %%I in (qemu-system-x86_64.exe) do if not "%%~$PATH:I"=="" set "QEMU=%%~$PATH:I"
 if not defined QEMU goto no_qemu
 
+if not exist ".cargo\config.toml" goto prebuilt
 where cargo >nul 2>nul
 if errorlevel 1 goto prebuilt
 cargo xtask run %*
@@ -16,7 +17,8 @@ if errorlevel 1 goto failed
 exit /b 0
 
 :prebuilt
-echo Rust is not installed, so this starts the ready-made image.
+echo Starting the ready-made image. Building from source needs Rust and the
+echo complete project folder.
 if not exist "build\luxe-os.img" tar -xf "build\luxe-os-image.zip" -C build
 if not exist "build\luxe-os.img" goto no_image
 for %%I in ("%QEMU%") do set "SHARE=%%~dpIshare"
