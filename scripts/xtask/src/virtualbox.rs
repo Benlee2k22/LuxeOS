@@ -23,7 +23,7 @@ pub fn create(image: &Path) -> Result<PathBuf> {
     })?;
     let machine = folder.join("luxe-os.vbox");
     if !machine.exists() {
-        std::fs::write(&machine, settings())?;
+        std::fs::write(&machine, settings(&folder.join("serial.log")))?;
     }
     println!("Created {}", disk.display());
     println!("Open {} in VirtualBox to start Luxe OS", machine.display());
@@ -87,7 +87,11 @@ fn uuid_bytes(text: &str) -> [u8; 16] {
 
 /// A machine in the settings format of VirtualBox 6.1, which every later
 /// version reads and upgrades.
-fn settings() -> String {
+///
+/// The log needs its full path. VirtualBox would look for a relative one in
+/// its own program folder.
+fn settings(log: &Path) -> String {
+    let log = log.display().to_string().replace('&', "&amp;").replace('"', "&quot;");
     format!(
         r#"<?xml version="1.0"?>
 <VirtualBox xmlns="http://www.virtualbox.org/" version="1.16-windows">
@@ -124,7 +128,7 @@ fn settings() -> String {
         <Adapter slot="0" enabled="false"/>
       </Network>
       <UART>
-        <Port slot="0" enabled="true" IOBase="0x3f8" IRQ="4" path="serial.log" hostMode="RawFile"/>
+        <Port slot="0" enabled="true" IOBase="0x3f8" IRQ="4" path="{log}" hostMode="RawFile"/>
       </UART>
       <AudioAdapter enabled="false"/>
     </Hardware>
