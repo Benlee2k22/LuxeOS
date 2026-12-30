@@ -13,6 +13,15 @@ impl Color {
         };
         Color(mix(16) | mix(8) | mix(0))
     }
+
+    /// Adds light that hides the colour below it by its own brightness.
+    pub(crate) fn lit_by(self, [red, green, blue]: [u8; 3]) -> Color {
+        let below = 255 - u32::from(red.max(green).max(blue));
+        let mix = |light: u8, shift: u32| {
+            (u32::from(light) + (((self.0 >> shift) & 0xff) * below + 127) / 255) << shift
+        };
+        Color(mix(red, 16) | mix(green, 8) | mix(blue, 0))
+    }
 }
 
 /// The default Luxe OS colours.

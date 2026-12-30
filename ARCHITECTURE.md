@@ -28,7 +28,7 @@
 Other folders from the project plan are added when they get real contents.
 
 The kernel uses no third-party crates. The bootloader uses `uefi`, and the build
-tool uses `fontdue`.
+tool uses `fontdue` and `png`.
 
 ## Virtual memory
 
@@ -52,7 +52,8 @@ start-up and panics if one is.
 its final permissions and needs no early assembly.
 
 **Text is drawn from prepared bitmaps.** The kernel needs no font parser and no
-floating point. The cost is about 220 KB in the kernel image. This moves out of
+floating point. The logo is stored the same way. Together they
+take about 510 KB of the kernel image. This moves out of
 the kernel once user programs can draw.
 
 **Drawing goes to a back buffer.** Only changed rectangles are copied to the

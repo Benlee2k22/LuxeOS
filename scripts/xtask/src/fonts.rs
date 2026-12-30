@@ -10,23 +10,14 @@ struct Style {
     pixels: f32,
     /// Extra space between characters, as a fraction of the size.
     tracking: f32,
-    characters: Option<&'static str>,
 }
 
 const EXTRA: &str = "…·×–—’“”°é";
 
-const STYLES: [Style; 4] = [
-    // The largest size only holds the characters of the name.
-    Style {
-        name: "display",
-        source: "SemiBold",
-        pixels: 60.0,
-        tracking: -0.035,
-        characters: Some("Luxe OS?"),
-    },
-    Style { name: "title", source: "Regular", pixels: 24.0, tracking: -0.012, characters: None },
-    Style { name: "body", source: "Regular", pixels: 15.0, tracking: -0.006, characters: None },
-    Style { name: "strong", source: "Medium", pixels: 15.0, tracking: -0.006, characters: None },
+const STYLES: [Style; 3] = [
+    Style { name: "title", source: "Regular", pixels: 24.0, tracking: -0.012 },
+    Style { name: "body", source: "Regular", pixels: 15.0, tracking: -0.006 },
+    Style { name: "strong", source: "Medium", pixels: 15.0, tracking: -0.006 },
 ];
 
 pub fn generate() -> Result<()> {
@@ -49,10 +40,7 @@ pub fn generate() -> Result<()> {
 }
 
 fn render(font: &Font, style: &Style, pixels: f32) -> Result<Vec<u8>> {
-    let mut characters: Vec<char> = match style.characters {
-        Some(text) => text.chars().collect(),
-        None => (' '..='~').chain(EXTRA.chars()).collect(),
-    };
+    let mut characters: Vec<char> = (' '..='~').chain(EXTRA.chars()).collect();
     characters.sort_unstable();
     characters.dedup();
 

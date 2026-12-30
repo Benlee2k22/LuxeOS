@@ -20,6 +20,7 @@ No nightly compiler is needed.
 | `cargo xtask virtualbox` | Creates a disk and machine in `build/virtualbox/`. Open `luxe-os.vbox` to use it |
 | `cargo xtask test` | Boots several virtual machines and checks each one |
 | `cargo xtask check` | Unit tests and linter, warnings are errors |
+| `cargo xtask logo` | Makes the logo pictures again after the artwork changed |
 | `cargo xtask fonts` | Renders the fonts again after a change |
 
 `cargo xtask help` lists the options, such as memory and screen size.
@@ -50,6 +51,7 @@ report and the message for a damaged kernel. Logs and screenshots are in `build/
 
 ## Safety
 
-The tools write only to `target/`, `build/` and, for `fonts`, `assets/fonts/`.
+The tools write only to `target/`, `build/` and, for `fonts`, `assets/fonts/`, and for
+`logo`, `assets/logo/`.
 QEMU gets the disk image in snapshot mode, so even the image does not change.
 Never write the image to a real disk during development.

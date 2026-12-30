@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The official Luxe OS logo replaces the placeholder
+- Runs in VirtualBox 7.2
+- Recognises VirtualBox as a virtual machine
 - `cargo xtask virtualbox` creates a disk and machine for VirtualBox
 
 ## 0.0.1 (30 December 2026)

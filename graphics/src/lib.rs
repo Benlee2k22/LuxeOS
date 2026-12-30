@@ -7,11 +7,10 @@
 
 mod color;
 mod font;
-pub mod logo;
-mod polygon;
+mod image;
 mod surface;
 
 pub use color::{Color, palette};
 pub use font::{Font, FontError, Glyph};
-pub use polygon::{Point, SUBPIXELS};
+pub use image::{Image, ImageError};
 pub use surface::{Rect, Surface};

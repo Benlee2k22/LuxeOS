@@ -2,7 +2,7 @@
 //! rectangle at a time.
 
 use luxe_boot_protocol::{FramebufferInfo, PixelFormat};
-use luxe_graphics::{Font, Rect, Surface};
+use luxe_graphics::{Font, Image, Rect, Surface};
 
 use crate::sync::SpinLock;
 
@@ -11,6 +11,7 @@ pub static DISPLAY: SpinLock<Option<Display>> = SpinLock::new(None);
 pub struct Display {
     pub surface: Surface<'static>,
     pub fonts: Fonts,
+    pub logo: Logo,
     /// 2 on high-resolution screens, otherwise 1.
     pub scale: i32,
     front: *mut u32,
@@ -23,10 +24,32 @@ pub struct Display {
 unsafe impl Send for Display {}
 
 pub struct Fonts {
-    pub display: Font<'static>,
     pub title: Font<'static>,
     pub body: Font<'static>,
     pub strong: Font<'static>,
+}
+
+/// The logo from `assets/logo`, ready to draw.
+pub struct Logo {
+    pub mark: Image<'static>,
+    pub wordmark: Image<'static>,
+}
+
+macro_rules! picture {
+    ($name:literal) => {
+        Image::parse(include_bytes!(concat!("../../assets/logo/", $name, ".lxi")))
+            .expect(concat!("damaged built-in picture ", $name))
+    };
+}
+
+impl Logo {
+    fn load(scale: i32) -> Self {
+        if scale == 1 {
+            Self { mark: picture!("mark"), wordmark: picture!("wordmark") }
+        } else {
+            Self { mark: picture!("mark-2x"), wordmark: picture!("wordmark-2x") }
+        }
+    }
 }
 
 macro_rules! font {
@@ -39,19 +62,9 @@ macro_rules! font {
 impl Fonts {
     fn load(scale: i32) -> Self {
         if scale == 1 {
-            Self {
-                display: font!("display"),
-                title: font!("title"),
-                body: font!("body"),
-                strong: font!("strong"),
-            }
+            Self { title: font!("title"), body: font!("body"), strong: font!("strong") }
         } else {
-            Self {
-                display: font!("display-2x"),
-                title: font!("title-2x"),
-                body: font!("body-2x"),
-                strong: font!("strong-2x"),
-            }
+            Self { title: font!("title-2x"), body: font!("body-2x"), strong: font!("strong-2x") }
         }
     }
 }
@@ -74,6 +87,7 @@ pub unsafe fn init(info: &FramebufferInfo) -> Option<(u32, u32)> {
     *DISPLAY.lock() = Some(Display {
         surface: Surface::new(back, info.width, info.height)?,
         fonts: Fonts::load(scale),
+        logo: Logo::load(scale),
         scale,
         front: info.address as *mut u32,
         stride: info.stride as usize,

@@ -1,5 +1,4 @@
-use crate::polygon::{self, Point};
-use crate::{Color, Font};
+use crate::{Color, Font, Image};
 
 /// A rectangle in whole pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -75,7 +74,7 @@ impl<'a> Surface<'a> {
         }
     }
 
-    pub(crate) fn blend(&mut self, x: i32, y: i32, color: Color, coverage: u8) {
+    fn blend(&mut self, x: i32, y: i32, color: Color, coverage: u8) {
         if coverage == 0 || x < 0 || y < 0 || x >= self.width || y >= self.height {
             return;
         }
@@ -83,9 +82,18 @@ impl<'a> Surface<'a> {
         *pixel = color.over(Color(*pixel), coverage).0;
     }
 
-    /// Fills an anti-aliased polygon. See [`Point`] for the units.
-    pub fn fill_polygon(&mut self, points: &[Point], color: Color) {
-        polygon::fill(self, points, color);
+    /// Draws a picture with its top left corner at `x, y`.
+    pub fn image(&mut self, image: &Image, x: i32, y: i32) {
+        let r = Rect::new(x, y, image.width, image.height).intersect(self.bounds());
+        for row in r.y..r.y + r.height {
+            let from = ((row - y) * image.width + (r.x - x)) as usize;
+            let to = row as usize * self.width as usize + r.x as usize;
+            let width = r.width as usize;
+            let target = &mut self.pixels[to..to + width];
+            for (pixel, light) in target.iter_mut().zip(&image.pixels[from..from + width]) {
+                *pixel = Color(*pixel).lit_by(*light).0;
+            }
+        }
     }
 
     /// Draws one line of text with its baseline at `y`. Returns the x position

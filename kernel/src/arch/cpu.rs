@@ -9,7 +9,6 @@ pub struct Cpu {
     vendor: [u8; 12],
     brand: [u8; 48],
     features: Line,
-    platform: &'static str,
 }
 
 fn ascii(bytes: &[u8]) -> &str {
@@ -59,13 +58,20 @@ pub fn identify() -> Cpu {
         features.push(format_args!("baseline features"));
     }
 
-    Cpu { vendor, brand, features, platform: platform(one.ecx) }
+    Cpu { vendor, brand, features }
 }
 
-fn platform(features: u32) -> &'static str {
+/// Names the virtual machine this runs in.
+///
+/// Some hide themselves from the processor's feature list. VirtualBox does so
+/// for unknown systems, but the maker's name in its ACPI tables gives it away.
+pub fn platform(acpi_maker: Option<[u8; 6]>) -> &'static str {
+    if acpi_maker == Some(*b"VBOX  ") {
+        return "Virtual machine, VirtualBox";
+    }
     const HYPERVISOR: u32 = 1 << 31;
-    if features & HYPERVISOR == 0 {
-        return "Physical hardware";
+    if __cpuid(1).ecx & HYPERVISOR == 0 {
+        return "No virtual machine detected";
     }
     let r = __cpuid(0x4000_0000);
     let mut id = [0; 12];
@@ -101,10 +107,6 @@ impl Cpu {
 
     pub fn features(&self) -> &str {
         &self.features
-    }
-
-    pub fn platform(&self) -> &'static str {
-        self.platform
     }
 }
 

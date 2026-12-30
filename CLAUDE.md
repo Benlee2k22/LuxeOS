@@ -55,6 +55,7 @@ does not start a download.
 
 ## Design
 
-Colours are in `graphics/src/color.rs`, the logo in `graphics/src/logo.rs`. The
+Colours are in `graphics/src/color.rs`, the logo artwork in `assets/logo/luxe-os.png`.
+The logo came from the owner. Do not redraw it: `cargo xtask logo` resizes it. The
 type is Geist. Left-aligned layouts, thin rules, small square marks, one purple
 accent. No gradients, pills or decoration without a purpose.

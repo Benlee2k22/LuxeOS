@@ -7,6 +7,7 @@ mod boot_test;
 mod fat32;
 mod fonts;
 mod image;
+mod logo;
 mod qemu;
 mod qmp;
 mod virtualbox;
@@ -25,6 +26,7 @@ Usage: cargo xtask <command>
   test        Boot automatically, check the results and save screenshots
   check       Run the unit tests and the linter
   fonts       Rebuild the bitmap fonts in assets/fonts
+  logo        Rebuild the logo pictures from assets/logo/luxe-os.png
 
 Options for run:
   --memory <MB>      Memory for the virtual machine (default 512)
@@ -58,6 +60,7 @@ fn dispatch(arguments: &[String]) -> Result<()> {
         "test" => boot_test::run(),
         "check" => check(),
         "fonts" => fonts::generate(),
+        "logo" => logo::generate(),
         "help" | "--help" | "-h" => {
             println!("{HELP}");
             Ok(())

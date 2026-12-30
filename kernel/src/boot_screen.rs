@@ -3,7 +3,7 @@
 //! Each line appears when the step behind it has finished. Nothing is delayed
 //! or shown ahead of time.
 
-use luxe_graphics::{Rect, logo, palette};
+use luxe_graphics::{Rect, palette};
 
 use crate::display::{DISPLAY, Display};
 use crate::text::Line;
@@ -80,7 +80,7 @@ impl Layout {
         let scale = display.scale;
         let (screen_width, screen_height) = (display.surface.width(), display.surface.height());
         let width = (1088 * scale).min(screen_width - 96 * scale);
-        let height = 600 * scale;
+        let height = 576 * scale;
         let left = (screen_width - width) / 2;
         let top = ((screen_height - height) / 2).max(24 * scale);
         Self {
@@ -88,8 +88,8 @@ impl Layout {
             left,
             width,
             top,
-            rule: top + 196 * scale,
-            rows: top + 292 * scale,
+            rule: top + 172 * scale,
+            rows: top + 268 * scale,
             second_column: left + (width + GAP * scale) / 2,
             footer: top + height,
         }
@@ -182,20 +182,14 @@ fn draw_frame(display: &mut Display) {
     let bounds = display.surface.bounds();
     display.surface.fill(bounds, palette::MIDNIGHT_BLACK);
 
-    let mark = 72 * s;
-    logo::draw(&mut display.surface, layout.left, layout.top, mark);
-    let text = layout.left + mark + 18 * s;
-    display.surface.text(
-        &display.fonts.display,
-        text,
-        layout.top + 53 * s,
-        palette::PLATINUM_WHITE,
-        "Luxe OS",
-    );
+    let mark = display.logo.mark;
+    display.surface.image(&mark, layout.left, layout.top);
+    let beside = layout.left + mark.width + 28 * s;
+    display.surface.image(&display.logo.wordmark, beside, layout.top + 11 * s);
     display.surface.text(
         &display.fonts.title,
-        layout.left,
-        layout.top + 134 * s,
+        beside,
+        layout.top + 100 * s,
         palette::SECONDARY_TEXT,
         "More performance. Less noise.",
     );

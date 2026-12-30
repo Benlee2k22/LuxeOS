@@ -50,6 +50,12 @@ fn table<M: PhysicalMemory>(memory: &M, address: u64) -> Option<&[u8]> {
     memory.read(address, len).filter(|bytes| checksum_ok(bytes))
 }
 
+/// The six characters that name the maker of the firmware tables.
+pub fn maker<M: PhysicalMemory>(memory: &M, rsdp: u64) -> Option<[u8; 6]> {
+    let root = memory.read(rsdp, 20).filter(|r| r[..8] == *b"RSD PTR " && checksum_ok(r))?;
+    root[9..15].try_into().ok()
+}
+
 /// Counts processors, starting from the physical address of the RSDP.
 pub fn processors<M: PhysicalMemory>(memory: &M, rsdp: u64) -> Result<Processors, AcpiError> {
     if rsdp == 0 {
@@ -162,6 +168,15 @@ mod tests {
     fn counts_only_enabled_processors() {
         let found = processors(&sample(), 0x10).unwrap();
         assert_eq!(found, Processors { enabled: 2, io_apics: 1 });
+    }
+
+    #[test]
+    fn reads_the_maker() {
+        let mut memory = sample();
+        assert_eq!(maker(&memory, 0x10), Some([0; 6]));
+        memory.0[0x19] = b'V';
+        assert_eq!(maker(&memory, 0x10), None, "the checksum no longer matches");
+        assert_eq!(maker(&memory, 0), None);
     }
 
     #[test]

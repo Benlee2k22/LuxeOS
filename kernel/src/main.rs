@@ -143,9 +143,10 @@ fn start_processor(info: &BootInfo, screen: &mut BootScreen) {
     kinfo!("cpu: {} [{}], features: {}", cpu.name(), cpu.vendor(), cpu.features());
     screen.done(Step::Processor, &line!("{}: {}", cpu.vendor(), cpu.features()));
     screen.detail(Detail::Processor, cpu.name());
-    screen.detail(Detail::Platform, cpu.platform());
 
-    match luxe_acpi::processors(&memory::DirectMap::new(info), info.rsdp) {
+    let tables = memory::DirectMap::new(info);
+    screen.detail(Detail::Platform, cpu::platform(luxe_acpi::maker(&tables, info.rsdp)));
+    match luxe_acpi::processors(&tables, info.rsdp) {
         Ok(found) => {
             kinfo!("acpi: {} logical processors, {} I/O APICs", found.enabled, found.io_apics);
             screen.done(Step::Acpi, "Tables verified");
