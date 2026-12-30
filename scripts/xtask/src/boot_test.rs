@@ -23,6 +23,15 @@ impl Drop for Running {
     }
 }
 
+/// The kernel writes this when start-up is over.
+const READY: &str = "waiting for events";
+
+type Actions = fn(&mut Qmp) -> Result<()>;
+
+fn no_actions(_: &mut Qmp) -> Result<()> {
+    Ok(())
+}
+
 struct Report {
     log: String,
     registers: String,
@@ -33,7 +42,7 @@ pub fn run() -> Result<()> {
     let disk = build_image(&[])?;
     let machines = [
         ("boot", Machine::default()),
-        // Little memory, one processor, SATA disk.
+        // Little memory, one processor, old chipset and IDE disk.
         (
             "boot-small",
             Machine {
@@ -41,6 +50,7 @@ pub fn run() -> Result<()> {
                 cpus: 1,
                 size: (1024, 768),
                 disk: "ide-hd",
+                chipset: "pc",
                 ..Default::default()
             },
         ),
@@ -55,11 +65,11 @@ pub fn run() -> Result<()> {
                 ..Default::default()
             },
         ),
-        // High-resolution screen, drawn at double size.
-        ("boot-hidpi", Machine { size: (2880, 1800), ..Default::default() }),
+        // High-resolution screen, drawn at double size, and a SATA disk.
+        ("boot-hidpi", Machine { size: (2880, 1800), disk: "ide-hd", ..Default::default() }),
     ];
     for (name, machine) in &machines {
-        let report = boot(name, machine, &disk, "idle, processor halted")?;
+        let report = boot(name, machine, &disk, READY, no_actions)?;
         check_boot(machine, &report).map_err(|e| format!("{name}: {e}\n\n{}", report.log))?;
         println!("passed: {name}");
         for line in report.log.lines().filter(|line| line.contains("timing:")) {
@@ -67,21 +77,35 @@ pub fn run() -> Result<()> {
         }
     }
 
-    let disk = build_image(&["panic-test"])?;
-    let report = boot("panic", &Machine::default(), &disk, "PANIC REPORT COMPLETE")?;
-    check_idle(&report)?;
-    for text in ["requested by the panic-test feature", "location: kernel"] {
-        if !report.log.contains(text) {
-            return Err(format!("panic: '{text}' is missing\n\n{}", report.log).into());
+    check_input()?;
+
+    // Each kind of fatal error must end in a report with the right reason.
+    for (feature, reason) in [
+        ("panic-test", "requested by the panic-test feature"),
+        ("fault-test", "page fault reading from address 0x10: nothing is there"),
+        ("overflow-test", "the kernel stack is full"),
+    ] {
+        let disk = build_image(&[feature])?;
+        let machine = Machine::default();
+        let report = boot(feature, &machine, &disk, "PANIC REPORT COMPLETE", no_actions)?;
+        check_idle(&report)?;
+        if !report.log.contains(&format!("reason: {reason}")) {
+            return Err(format!("{feature}: '{reason}' is missing\n\n{}", report.log).into());
         }
+        println!("passed: {feature}");
     }
-    println!("passed: panic");
 
     // A damaged kernel must give a clear message, not a crash.
     let damaged = output()?.join("damaged-kernel.img");
     let bootloader = std::fs::read(bootloader_path())?;
     image::create(&damaged, &bootloader, b"not a kernel")?;
-    boot("damaged-kernel", &Machine::default(), &damaged, "The kernel file is damaged")?;
+    boot(
+        "damaged-kernel",
+        &Machine::default(),
+        &damaged,
+        "The kernel file is damaged",
+        no_actions,
+    )?;
     println!("passed: damaged-kernel");
     println!("Screenshots and logs are in {}", output()?.display());
     Ok(())
@@ -91,7 +115,7 @@ fn check_boot(machine: &Machine, report: &Report) -> Result<()> {
     let expect = |text: &str| {
         if report.log.contains(text) { Ok(()) } else { Err(format!("'{text}' is missing")) }
     };
-    expect("BOOT COMPLETE: 7 of 7 steps passed")?;
+    expect("BOOT COMPLETE: 11 of 11 steps passed")?;
     expect(&format!("acpi: {} logical processors", machine.cpus))?;
     let (width, height) = machine.size;
     expect(&format!("Display: {width} × {height}"))?;
@@ -123,6 +147,41 @@ fn check_boot(machine: &Machine, report: &Report) -> Result<()> {
     Ok(())
 }
 
+/// Types on the virtual keyboard and checks what the kernel received. Then
+/// leaves the machine alone and checks that it really sleeps.
+fn check_input() -> Result<()> {
+    let disk = build_image(&["input-test"])?;
+    let actions: Actions = |qmp| {
+        for keys in ["shift-l", "u", "x", "e", "spc", "shift-3", "2", "3", "backspace", "ret"] {
+            qmp.console(&format!("sendkey {keys} 20"))?;
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        for keys in ["shift-h", "e", "l", "l", "o"] {
+            qmp.console(&format!("sendkey {keys} 20"))?;
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        std::thread::sleep(Duration::from_secs(8));
+        Ok(())
+    };
+    let report = boot("input", &Machine::default(), &disk, READY, actions)?;
+    if !report.log.contains("input: Luxe £2\r\n") {
+        return Err(format!("input: the typed text did not arrive\n\n{}", report.log).into());
+    }
+
+    // The last lines cover seconds in which nothing happened.
+    let quiet: Vec<_> = report.log.lines().filter(|line| line.contains("idle: ")).collect();
+    let [.., line] = quiet[..] else { return Err("input: no idle times in the log".into()) };
+    let numbers: Vec<u64> =
+        line.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
+    let [passed, asleep, wake_ups] = numbers[..] else { return Err("bad idle line".into()) };
+    if asleep * 100 < passed * 95 || wake_ups > 2 {
+        return Err(format!("input: the kernel does not sleep properly: {line}").into());
+    }
+    println!("passed: input");
+    println!("        {}", line.trim_start_matches("[info] "));
+    Ok(())
+}
+
 /// The first processor must be halted inside our kernel, not in the firmware.
 fn check_idle(report: &Report) -> Result<()> {
     let value = |name: &str| -> Result<&str> {
@@ -139,7 +198,13 @@ fn check_idle(report: &Report) -> Result<()> {
     Ok(())
 }
 
-fn boot(name: &str, machine: &Machine, image: &Path, until: &str) -> Result<Report> {
+fn boot(
+    name: &str,
+    machine: &Machine,
+    image: &Path,
+    until: &str,
+    actions: Actions,
+) -> Result<Report> {
     let folder = output()?;
     let log_path = folder.join(format!("{name}.log"));
     let _ = std::fs::remove_file(&log_path);
@@ -155,11 +220,11 @@ fn boot(name: &str, machine: &Machine, image: &Path, until: &str) -> Result<Repo
     let mut qmp = Qmp::connect(port)?;
 
     let started = Instant::now();
-    let log = loop {
+    loop {
         let log = std::fs::read(&log_path).unwrap_or_default();
         let log = String::from_utf8_lossy(&log).into_owned();
         if log.contains(until) {
-            break log;
+            break;
         }
         if let Some(status) = running.0.try_wait()? {
             return Err(format!("{name}: QEMU stopped early ({status})\n\n{log}").into());
@@ -169,11 +234,13 @@ fn boot(name: &str, machine: &Machine, image: &Path, until: &str) -> Result<Repo
             return Err(format!("{name}: no result after {TIMEOUT:?}\n\n{log}").into());
         }
         std::thread::sleep(Duration::from_millis(100));
-    };
+    }
+    actions(&mut qmp)?;
     // Let the last instructions run, so the processor reaches its halt state.
     std::thread::sleep(Duration::from_millis(500));
 
     let registers = qmp.console("info registers")?;
+    let log = String::from_utf8_lossy(&std::fs::read(&log_path)?).into_owned();
     qmp.screenshot(&folder.join(format!("{name}.png")), "png")?;
     let raw = folder.join(format!("{name}.ppm"));
     qmp.screenshot(&raw, "ppm")?;

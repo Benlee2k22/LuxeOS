@@ -31,3 +31,23 @@ impl Port {
         }
     }
 }
+
+/// Reads a 32-bit PCI configuration register through ports 0xCF8 and 0xCFC.
+///
+/// The caller must hold a lock, because this takes two steps.
+pub fn read_pci(selector: u32) -> u32 {
+    let value;
+    // SAFETY: the kernel runs in ring 0. Reading configuration registers of
+    // the standard header has no side effects.
+    unsafe {
+        asm!(
+            "out dx, eax",
+            "mov dx, 0xcfc",
+            "in eax, dx",
+            inout("dx") 0xcf8u16 => _,
+            inout("eax") selector => value,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+    value
+}

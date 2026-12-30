@@ -1,7 +1,8 @@
-//! Time stamp counter, used to measure start-up.
+//! The time stamp counter and how fast it runs.
 
 use core::arch::x86_64::_rdtsc;
 
+use super::apic;
 use super::port::Port;
 
 pub fn ticks() -> u64 {
@@ -14,26 +15,37 @@ const PIT_HZ: u64 = 1_193_182;
 const PIT_COUNT: u16 = 5966;
 const ATTEMPTS: usize = 3;
 
-/// Measures the counter against the legacy interval timer.
+/// Counts per second.
+#[derive(Clone, Copy)]
+pub struct Speed {
+    pub time_stamp: u64,
+    /// The local APIC timer, after its divider.
+    pub apic_timer: u64,
+}
+
+/// Measures both counters against the legacy interval timer.
 ///
-/// Waits for about 15 ms in total. That is acceptable once at start-up. Phase 2
-/// replaces it with timer interrupts. Returns `None` if the timer is missing.
-pub fn measure_frequency() -> Option<u64> {
-    let mut samples = [0; ATTEMPTS];
+/// This waits for about 15 ms in total, once at start-up. Returns `None` if
+/// the interval timer is missing.
+pub fn measure() -> Option<Speed> {
+    let mut samples = [(0, 0); ATTEMPTS];
     for sample in &mut samples {
         *sample = measure_once()?;
     }
-    // Anything that interrupts a virtual machine only makes a sample longer or
-    // shorter by chance, so take the middle one.
+    // Interruptions of a virtual machine make single samples wrong, so take
+    // the middle one.
     samples.sort_unstable();
-    Some(samples[ATTEMPTS / 2])
+    let (time_stamp, apic_timer) = samples[ATTEMPTS / 2];
+    (apic_timer > 0).then_some(Speed { time_stamp, apic_timer })
 }
 
-fn measure_once() -> Option<u64> {
+fn measure_once() -> Option<(u64, u64)> {
     // SAFETY: these are the standard PC timer ports. Channel 2 only drives the
     // speaker, and nothing else in the kernel uses it.
     let (gate, command, data) = unsafe { (Port::new(0x61), Port::new(0x43), Port::new(0x42)) };
     const OUTPUT: u8 = 1 << 5;
+    // Real counters run below 10 GHz, so this limit is at least 100 ms.
+    const LIMIT: u64 = 1_000_000_000;
 
     let saved = gate.read();
     // Speaker off, channel 2 counting.
@@ -44,20 +56,16 @@ fn measure_once() -> Option<u64> {
     data.write(low);
     data.write(high);
 
+    apic::start_counting();
     let start = ticks();
-    // Real counters run below 10 GHz, so this limit is at least 100 ms.
-    let limit = 1_000_000_000;
     let mut elapsed = 0;
-    while gate.read() & OUTPUT == 0 {
+    while gate.read() & OUTPUT == 0 && elapsed <= LIMIT {
         elapsed = ticks().wrapping_sub(start);
-        if elapsed > limit {
-            break;
-        }
         core::hint::spin_loop();
     }
-    if elapsed <= limit {
-        elapsed = ticks().wrapping_sub(start);
-    }
+    let counted = u64::from(apic::counted());
+    let elapsed = ticks().wrapping_sub(start);
     gate.write(saved);
-    (elapsed > 0 && elapsed <= limit).then(|| elapsed * PIT_HZ / u64::from(PIT_COUNT))
+    let per_second = |count: u64| count * PIT_HZ / u64::from(PIT_COUNT);
+    (elapsed <= LIMIT).then(|| (per_second(elapsed), per_second(counted)))
 }

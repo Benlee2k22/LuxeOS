@@ -4,9 +4,9 @@ A phase is done when its features work in a real boot and the tests pass.
 
 | Phase | Subject | Status |
 |---|---|---|
-| 1 | Bootable foundation | Done, waiting for review |
-| 2 | Kernel and memory | Next |
-| 3 | Multitasking | Planned |
+| 1 | Bootable foundation | Done |
+| 2 | Kernel and memory | Done, waiting for review |
+| 3 | Multitasking | Next |
 | 4 | Storage | Planned |
 | 5 | Command line | Planned |
 | 6 | Graphics engine | Planned |
@@ -35,14 +35,26 @@ A phase is done when its features work in a real boot and the tests pass.
 
 ## Phase 2: kernel and memory
 
-In this order, because each step needs the one before:
+- [x] Own segments and a separate stack for serious faults
+- [x] Reports for every processor exception, including a full kernel stack
+- [x] Physical page allocator
+- [x] Changeable kernel mappings with guard pages
+- [x] Kernel heap that gives unused memory back
+- [x] Local APIC and I/O APIC
+- [x] Timer without a regular tick, so the processor sleeps between events
+- [x] Keyboard input with the United Kingdom layout
+- [x] PCI device detection
 
-1. Own GDT and TSS, then an IDT with handlers for every CPU exception
-2. Physical page allocator
-3. Virtual memory manager with changeable mappings
-4. Kernel heap
-5. APIC and a timer interrupt
-6. Keyboard input
-7. PCI device detection
+## Phase 3: multitasking
+
+In this order:
+
+1. Kernel threads and switching between them
+2. Scheduler with priorities and time slices
+3. Starting the other processors
+4. Separate address spaces and user mode
+5. System calls
+6. Loading programs
+7. Stopping a faulty program without stopping the system
 
 Later phases follow the project brief and get a detailed list when they start.

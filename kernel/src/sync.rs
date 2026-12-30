@@ -2,10 +2,12 @@ use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, Ordering};
 
+use crate::arch::interrupts;
+
 /// A lock that waits in place. Meant for short sections.
 ///
-/// Interrupts stay disabled in Phase 1. Once handlers exist, any lock they
-/// share with other code must also disable interrupts while held.
+/// Interrupts are off while it is held. Otherwise a handler that needs the same
+/// lock would wait forever for the code it interrupted.
 pub struct SpinLock<T> {
     locked: AtomicBool,
     value: UnsafeCell<T>,
@@ -15,7 +17,10 @@ pub struct SpinLock<T> {
 // sharing the lock is as safe as sending the value.
 unsafe impl<T: Send> Sync for SpinLock<T> {}
 
-pub struct Guard<'a, T>(&'a SpinLock<T>);
+pub struct Guard<'a, T> {
+    lock: &'a SpinLock<T>,
+    interrupts_were_on: bool,
+}
 
 impl<T> SpinLock<T> {
     pub const fn new(value: T) -> Self {
@@ -23,21 +28,15 @@ impl<T> SpinLock<T> {
     }
 
     pub fn lock(&self) -> Guard<'_, T> {
-        loop {
-            if let Some(guard) = self.try_lock() {
-                return guard;
-            }
-            while self.locked.load(Ordering::Relaxed) {
-                core::hint::spin_loop();
-            }
+        let interrupts_were_on = interrupts::disable();
+        while self
+            .locked
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            core::hint::spin_loop();
         }
-    }
-
-    pub fn try_lock(&self) -> Option<Guard<'_, T>> {
-        self.locked
-            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_ok()
-            .then_some(Guard(self))
+        Guard { lock: self, interrupts_were_on }
     }
 
     /// Opens the lock no matter who holds it.
@@ -55,19 +54,22 @@ impl<T> Deref for Guard<'_, T> {
     type Target = T;
     fn deref(&self) -> &T {
         // SAFETY: this guard holds the lock.
-        unsafe { &*self.0.value.get() }
+        unsafe { &*self.lock.value.get() }
     }
 }
 
 impl<T> DerefMut for Guard<'_, T> {
     fn deref_mut(&mut self) -> &mut T {
         // SAFETY: this guard holds the lock, and `&mut self` makes it unique.
-        unsafe { &mut *self.0.value.get() }
+        unsafe { &mut *self.lock.value.get() }
     }
 }
 
 impl<T> Drop for Guard<'_, T> {
     fn drop(&mut self) {
-        self.0.locked.store(false, Ordering::Release);
+        self.lock.locked.store(false, Ordering::Release);
+        if self.interrupts_were_on {
+            interrupts::enable();
+        }
     }
 }

@@ -4,8 +4,11 @@ members = [
     "architecture/acpi",
     "bootloader",
     "bootloader/protocol",
+    "drivers/keyboard",
+    "drivers/pci",
     "graphics",
     "kernel",
+    "memory",
     "scripts/xtask",
 ]
 # A bare `cargo build` only builds the host-side build tool. The bootloader and
@@ -13,7 +16,7 @@ members = [
 default-members = ["scripts/xtask"]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 rust-version = "1.95"
 publish = false
@@ -22,6 +25,9 @@ publish = false
 luxe-acpi = { path = "architecture/acpi" }
 luxe-boot-protocol = { path = "bootloader/protocol" }
 luxe-graphics = { path = "graphics" }
+luxe-keyboard = { path = "drivers/keyboard" }
+luxe-memory = { path = "memory" }
+luxe-pci = { path = "drivers/pci" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

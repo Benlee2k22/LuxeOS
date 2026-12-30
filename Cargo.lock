@@ -124,11 +124,11 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "luxe-acpi"
-version = "0.0.1"
+version = "0.0.2"
 
 [[package]]
 name = "luxe-boot"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "luxe-boot-protocol",
  "uefi",
@@ -136,20 +136,35 @@ dependencies = [
 
 [[package]]
 name = "luxe-boot-protocol"
-version = "0.0.1"
+version = "0.0.2"
 
 [[package]]
 name = "luxe-graphics"
-version = "0.0.1"
+version = "0.0.2"
 
 [[package]]
 name = "luxe-kernel"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "luxe-acpi",
  "luxe-boot-protocol",
  "luxe-graphics",
+ "luxe-keyboard",
+ "luxe-memory",
+ "luxe-pci",
 ]
+
+[[package]]
+name = "luxe-keyboard"
+version = "0.0.2"
+
+[[package]]
+name = "luxe-memory"
+version = "0.0.2"
+
+[[package]]
+name = "luxe-pci"
+version = "0.0.2"
 
 [[package]]
 name = "miniz_oxide"
@@ -317,7 +332,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "xtask"
-version = "0.0.1"
+version = "0.0.2"
 dependencies = [
  "fontdue",
  "png",

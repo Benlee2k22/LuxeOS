@@ -146,7 +146,15 @@ pub fn build_image(kernel_features: &[&str]) -> Result<PathBuf> {
 }
 
 fn check() -> Result<()> {
-    let libraries = ["luxe-acpi", "luxe-boot-protocol", "luxe-graphics", "xtask"];
+    let libraries = [
+        "luxe-acpi",
+        "luxe-boot-protocol",
+        "luxe-graphics",
+        "luxe-keyboard",
+        "luxe-memory",
+        "luxe-pci",
+        "xtask",
+    ];
     execute(cargo().arg("test").args(libraries.iter().flat_map(|name| ["--package", name])))?;
     for (package, target) in
         [("luxe-boot", "x86_64-unknown-uefi"), ("luxe-kernel", "x86_64-unknown-none")]

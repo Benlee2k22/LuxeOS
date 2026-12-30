@@ -32,12 +32,15 @@ and a screenshot. For each machine it confirms that:
 
 - all start-up steps passed
 - the memory size and processor count match what QEMU was given
-- the processor is halted at an address inside the Luxe Kernel
+- the processor is asleep at an address inside the Luxe Kernel
 - the screen has the right size, background and accent colour
 
-The machines cover 128 MB to 6 GB of memory, 1 to 4 processors, virtio, SATA and
-NVMe disks, and 1024×768 to 2880×1800 pixels. Two more tests check the panic
-report and the message for a damaged kernel. Logs and screenshots are in `build/`.
+The machines cover 128 MB to 6 GB of memory, 1 to 4 processors, two chipsets,
+virtio, IDE, SATA and NVMe disks, and 1024×768 to 2880×1800 pixels.
+
+More tests type on the virtual keyboard and compare the text, check that the
+kernel sleeps when idle, and cause three fatal errors on purpose. One checks the
+message for a damaged kernel. Logs and screenshots are in `build/`.
 
 ## Rules
 

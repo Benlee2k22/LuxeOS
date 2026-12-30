@@ -24,14 +24,39 @@ pub enum AcpiError {
     NoProcessorTable,
 }
 
-/// What the MADT says about the processors.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Processors {
+pub const MAX_IO_APICS: usize = 8;
+/// The old PC interrupt lines.
+pub const LEGACY_LINES: usize = 16;
+
+/// What the MADT says about processors and interrupts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InterruptModel {
     /// Logical processors that are ready for use.
-    pub enabled: u32,
-    pub io_apics: u32,
+    pub processors: u32,
+    /// Physical address of the registers of each processor's local APIC.
+    pub local_apic: u64,
+    pub io_apics: [Option<IoApic>; MAX_IO_APICS],
+    /// Where each legacy line is connected.
+    pub legacy: [Line; LEGACY_LINES],
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IoApic {
+    pub address: u64,
+    /// Number of its first input.
+    pub first_input: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub input: u32,
+    pub active_low: bool,
+    pub level_triggered: bool,
+}
+
+fn u16_at(b: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(b.get(at..at + 2)?.try_into().ok()?))
+}
 fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
@@ -56,8 +81,11 @@ pub fn maker<M: PhysicalMemory>(memory: &M, rsdp: u64) -> Option<[u8; 6]> {
     root[9..15].try_into().ok()
 }
 
-/// Counts processors, starting from the physical address of the RSDP.
-pub fn processors<M: PhysicalMemory>(memory: &M, rsdp: u64) -> Result<Processors, AcpiError> {
+/// Reads the interrupt hardware, starting from the physical address of the RSDP.
+pub fn interrupt_model<M: PhysicalMemory>(
+    memory: &M,
+    rsdp: u64,
+) -> Result<InterruptModel, AcpiError> {
     if rsdp == 0 {
         return Err(AcpiError::NoRootPointer);
     }
@@ -93,27 +121,60 @@ pub fn processors<M: PhysicalMemory>(memory: &M, rsdp: u64) -> Result<Processors
         .ok_or(AcpiError::NoProcessorTable)
 }
 
-fn read_madt(madt: &[u8]) -> Processors {
+fn read_madt(madt: &[u8]) -> InterruptModel {
     const LOCAL_APIC: u8 = 0;
     const IO_APIC: u8 = 1;
+    const SOURCE_OVERRIDE: u8 = 2;
+    const LOCAL_APIC_ADDRESS: u8 = 5;
     const LOCAL_X2APIC: u8 = 9;
     const ENABLED: u32 = 1;
 
-    let mut result = Processors::default();
+    let mut model = InterruptModel {
+        processors: 0,
+        local_apic: u32_at(madt, HEADER).map_or(0, u64::from),
+        io_apics: [None; MAX_IO_APICS],
+        // Unless the table says otherwise, a line goes to the input with its
+        // own number and works like it did on the first PCs.
+        legacy: core::array::from_fn(|line| Line {
+            input: line as u32,
+            active_low: false,
+            level_triggered: false,
+        }),
+    };
     // The entries follow the interrupt controller address and flags.
     let mut rest = madt.get(HEADER + 8..).unwrap_or(&[]);
     while let [kind, len, ..] = *rest {
         let Some(entry) = rest.get(..usize::from(len)).filter(|e| e.len() >= 2) else { break };
-        let flags = match kind {
-            LOCAL_APIC => u32_at(entry, 4),
-            LOCAL_X2APIC => u32_at(entry, 8),
-            _ => None,
-        };
-        result.enabled += u32::from(flags.is_some_and(|f| f & ENABLED != 0));
-        result.io_apics += u32::from(kind == IO_APIC);
+        // A short entry gives `None` somewhere and is skipped.
+        let _ = read_entry(&mut model, kind, entry);
         rest = &rest[entry.len()..];
     }
-    result
+    return model;
+
+    fn read_entry(model: &mut InterruptModel, kind: u8, entry: &[u8]) -> Option<()> {
+        match kind {
+            LOCAL_APIC => model.processors += u32::from(u32_at(entry, 4)? & ENABLED != 0),
+            LOCAL_X2APIC => model.processors += u32::from(u32_at(entry, 8)? & ENABLED != 0),
+            LOCAL_APIC_ADDRESS => model.local_apic = u64_at(entry, 4)?,
+            IO_APIC => {
+                let slot = model.io_apics.iter_mut().find(|slot| slot.is_none())?;
+                let address = u64::from(u32_at(entry, 4)?);
+                *slot = Some(IoApic { address, first_input: u32_at(entry, 8)? });
+            }
+            SOURCE_OVERRIDE => {
+                let line = usize::from(*entry.get(3)?);
+                let input = u32_at(entry, 4)?;
+                let flags = u16_at(entry, 8)?;
+                *model.legacy.get_mut(line)? = Line {
+                    input,
+                    active_low: flags & 0b11 == 0b11,
+                    level_triggered: (flags >> 2) & 0b11 == 0b11,
+                };
+            }
+            _ => {}
+        }
+        Some(())
+    }
 }
 
 #[cfg(test)]
@@ -158,16 +219,21 @@ mod tests {
         let mut madt = vec![0; 8];
         madt.extend([0, 8, 0, 0, 1, 0, 0, 0]);
         madt.extend([0, 8, 1, 1, 0, 0, 0, 0]);
-        madt.extend([1, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        madt.extend([1, 12, 0, 0, 0, 0, 0xc0, 0xfe, 24, 0, 0, 0]);
+        madt.extend([2, 10, 0, 9, 21, 0, 0, 0, 15, 0]);
         madt.extend([9, 16, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
         put(0x300, make_table(b"APIC", &madt));
         Memory(memory)
     }
 
     #[test]
-    fn counts_only_enabled_processors() {
-        let found = processors(&sample(), 0x10).unwrap();
-        assert_eq!(found, Processors { enabled: 2, io_apics: 1 });
+    fn reads_processors_and_interrupt_lines() {
+        let found = interrupt_model(&sample(), 0x10).unwrap();
+        assert_eq!(found.processors, 2);
+        assert_eq!(found.io_apics[0], Some(IoApic { address: 0xfec0_0000, first_input: 24 }));
+        assert_eq!(found.io_apics[1], None);
+        assert_eq!(found.legacy[1], Line { input: 1, active_low: false, level_triggered: false });
+        assert_eq!(found.legacy[9], Line { input: 21, active_low: true, level_triggered: true });
     }
 
     #[test]
@@ -181,8 +247,8 @@ mod tests {
 
     #[test]
     fn missing_or_damaged_tables_are_errors() {
-        assert_eq!(processors(&sample(), 0), Err(AcpiError::NoRootPointer));
-        assert_eq!(processors(&sample(), 0x3f8), Err(AcpiError::BadRootPointer));
+        assert_eq!(interrupt_model(&sample(), 0), Err(AcpiError::NoRootPointer));
+        assert_eq!(interrupt_model(&sample(), 0x3f8), Err(AcpiError::BadRootPointer));
         for (at, error) in [
             (0x12, AcpiError::BadRootPointer),
             (0x110, AcpiError::BadRootTable),
@@ -190,12 +256,20 @@ mod tests {
         ] {
             let mut memory = sample();
             memory.0[at] ^= 0x40;
-            assert_eq!(processors(&memory, 0x10), Err(error));
+            assert_eq!(interrupt_model(&memory, 0x10), Err(error));
         }
     }
 
     #[test]
-    fn a_zero_length_entry_does_not_loop_forever() {
-        assert_eq!(read_madt(&make_table(b"APIC", &[0; 24])), Processors::default());
+    fn strange_entries_are_harmless() {
+        assert_eq!(read_madt(&make_table(b"APIC", &[0; 24])).processors, 0);
+        // Entries of every type and length, full of ones.
+        for kind in 0..=255 {
+            for len in 0..20 {
+                let mut body = vec![0xff; 40];
+                (body[8], body[9]) = (kind, len);
+                read_madt(&make_table(b"APIC", &body));
+            }
+        }
     }
 }

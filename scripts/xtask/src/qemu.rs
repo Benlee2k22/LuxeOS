@@ -12,11 +12,20 @@ pub struct Machine {
     pub accel: Option<String>,
     /// The QEMU device that holds the disk.
     pub disk: &'static str,
+    /// `q35` is a modern PC, `pc` an old one like VirtualBox imitates.
+    pub chipset: &'static str,
 }
 
 impl Default for Machine {
     fn default() -> Self {
-        Self { memory_mb: 512, cpus: 2, size: (1280, 800), accel: None, disk: "virtio-blk-pci" }
+        Self {
+            memory_mb: 512,
+            cpus: 2,
+            size: (1280, 800),
+            accel: None,
+            disk: "virtio-blk-pci",
+            chipset: "q35",
+        }
     }
 }
 
@@ -115,7 +124,7 @@ pub fn command(machine: &Machine, image: &Path) -> Result<Command> {
     let (width, height) = machine.size;
     let mut command = Command::new(qemu);
     command
-        .args(["-name", "Luxe OS", "-machine", "q35"])
+        .args(["-name", "Luxe OS", "-machine", machine.chipset])
         .args(["-accel", machine.accel.as_deref().unwrap_or("tcg")])
         .args(["-cpu", "max"])
         .args(["-m", &machine.memory_mb.to_string(), "-smp", &machine.cpus.to_string()])

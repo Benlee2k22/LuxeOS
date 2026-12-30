@@ -1,22 +1,39 @@
 //! What happens when the kernel hits an error it cannot recover from.
 
+use core::fmt;
 use core::panic::PanicInfo;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use luxe_graphics::{Rect, palette};
 
-use crate::arch::cpu;
+use crate::arch::{cpu, interrupts};
 use crate::display::DISPLAY;
 use crate::serial::SERIAL;
-use crate::text::Line;
 use crate::{VERSION, line, log};
 
-static PANICKING: AtomicBool = AtomicBool::new(false);
+static STOPPING: AtomicBool = AtomicBool::new(false);
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
-    // A second panic means the report itself failed. Stop at once.
-    if PANICKING.swap(true, Ordering::SeqCst) {
+    let message = line!("{}", info.message());
+    let place = match info.location() {
+        Some(at) => line!("{}, line {}", at.file(), at.line()),
+        None => line!("unknown location"),
+    };
+    stop(&message, &place, || {})
+}
+
+/// Adds a line to the report in the kernel log.
+pub fn detail(text: fmt::Arguments) {
+    log::write("panic", text);
+}
+
+/// Reports a fatal error and stops for good. `details` may add more lines to
+/// the log, which has room for things that do not fit on the screen.
+pub fn stop(reason: &str, place: &str, details: impl FnOnce()) -> ! {
+    interrupts::disable();
+    // A second error means the report itself failed. Stop at once.
+    if STOPPING.swap(true, Ordering::SeqCst) {
         cpu::halt_forever();
     }
     // SAFETY: only one processor runs in this phase, and the code that held the
@@ -25,23 +42,17 @@ fn panic(info: &PanicInfo) -> ! {
         SERIAL.force_unlock();
         DISPLAY.force_unlock();
     }
-
-    let message = line!("{}", info.message());
-    let place = match info.location() {
-        Some(at) => line!("{}, line {}", at.file(), at.line()),
-        None => line!("unknown location"),
-    };
     // Serial first: it is the most likely to work.
-    log::write("panic", format_args!("Luxe Kernel {VERSION} stopped"));
-    log::write("panic", format_args!("reason: {}", &*message));
-    log::write("panic", format_args!("location: {}", &*place));
-
-    draw(&message, &place);
-    log::write("panic", format_args!("PANIC REPORT COMPLETE"));
+    detail(format_args!("Luxe Kernel {VERSION} stopped"));
+    detail(format_args!("reason: {reason}"));
+    detail(format_args!("location: {place}"));
+    details();
+    draw(reason, place);
+    detail(format_args!("PANIC REPORT COMPLETE"));
     cpu::halt_forever()
 }
 
-fn draw(message: &str, place: &str) {
+fn draw(reason: &str, place: &str) {
     let mut guard = DISPLAY.lock();
     let Some(display) = guard.as_mut() else { return };
     let s = display.scale;
@@ -63,7 +74,7 @@ fn draw(message: &str, place: &str) {
         "The kernel found an error it cannot recover from. Turn the computer off and on again.",
     );
     for (row, (label, value)) in
-        [("Reason", message), ("Location", place), ("Version", VERSION)].into_iter().enumerate()
+        [("Reason", reason), ("Location", place), ("Version", VERSION)].into_iter().enumerate()
     {
         let y = top + (96 + 32 * row as i32) * s;
         surface.text(&fonts.body, left, y, palette::SECONDARY_TEXT, label);

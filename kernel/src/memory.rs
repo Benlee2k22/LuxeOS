@@ -1,8 +1,233 @@
-//! Physical memory as described by the bootloader. Phase 2 builds the page
-//! allocator on top of this.
+//! Memory management: physical pages, the kernel's address space and the heap.
+
+use core::alloc::{GlobalAlloc, Layout};
+use core::ptr::{NonNull, null_mut};
 
 use luxe_acpi::PhysicalMemory;
-use luxe_boot_protocol::{BootInfo, DIRECT_MAP_BASE, MemoryKind, MemoryRegion};
+use luxe_boot_protocol::{BootInfo, DIRECT_MAP_BASE, MemoryKind, MemoryRegion, PAGE_SIZE};
+use luxe_memory::{Bitmap, Heap, PageSource};
+
+use crate::arch::paging::{self, Kind};
+use crate::sync::SpinLock;
+
+/// Physical pages. The number of a page is its address divided by its size.
+static FRAMES: SpinLock<Option<Bitmap>> = SpinLock::new(None);
+
+/// Addresses for blocks of several pages and for device registers.
+const AREA_BASE: u64 = 0xffff_c000_0000_0000;
+const AREA_PAGES: usize = (1 << 30) / PAGE_SIZE as usize;
+static AREA: SpinLock<Option<Bitmap>> = SpinLock::new(None);
+
+/// Memory below this address stays unused. Other processors can only start
+/// there, which Phase 3 needs.
+const LOW_MEMORY: u64 = 1024 * 1024;
+
+#[global_allocator]
+static HEAP: KernelHeap = KernelHeap(SpinLock::new(Heap::new(KernelPages)));
+
+struct KernelHeap(SpinLock<Heap<KernelPages>>);
+
+// SAFETY: `Heap` returns unique blocks of the right size and alignment, and
+// the lock allows only one user at a time.
+unsafe impl GlobalAlloc for KernelHeap {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        self.0.lock().allocate(layout).map_or(null_mut(), NonNull::as_ptr)
+    }
+
+    unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
+        if let Some(block) = NonNull::new(block) {
+            // SAFETY: the caller got `block` from `alloc` with this layout.
+            unsafe { self.0.lock().free(block, layout) };
+        }
+    }
+}
+
+struct KernelPages;
+
+// SAFETY: pages come from `FRAMES`, which hands out each page once, and
+// addresses from `AREA` or from the direct map, which covers all memory.
+unsafe impl PageSource for KernelPages {
+    fn allocate(&mut self, pages: usize) -> Option<NonNull<u8>> {
+        let address = match pages {
+            1 => DIRECT_MAP_BASE + allocate_frame()?,
+            _ => map_block(pages)?,
+        };
+        NonNull::new(address as *mut u8)
+    }
+
+    unsafe fn free(&mut self, block: NonNull<u8>, pages: usize) {
+        let address = block.as_ptr() as u64;
+        if pages == 1 {
+            free_frame(address - DIRECT_MAP_BASE);
+        } else {
+            // SAFETY: the caller gives up the block, which came from
+            // `map_block` because it has several pages.
+            unsafe { unmap_block(address, pages, pages) };
+        }
+    }
+}
+
+fn allocate_frame() -> Option<u64> {
+    let frame = FRAMES.lock().as_mut()?.allocate(1)?;
+    Some(frame as u64 * PAGE_SIZE)
+}
+
+fn allocate_table() -> Option<u64> {
+    let frame = allocate_frame()?;
+    // SAFETY: the page was just allocated and is part of the direct map.
+    unsafe { ((DIRECT_MAP_BASE + frame) as *mut u8).write_bytes(0, PAGE_SIZE as usize) };
+    Some(frame)
+}
+
+fn free_frame(address: u64) {
+    let result = FRAMES.lock().as_mut().map(|f| f.free((address / PAGE_SIZE) as usize, 1));
+    assert!(result == Some(Ok(())), "physical page {address:#x} was freed twice");
+}
+
+/// Reserves addresses for `pages` pages and an empty one behind them, so that
+/// running past the end causes a fault.
+fn reserve_area(pages: usize) -> Option<u64> {
+    let first = AREA.lock().as_mut()?.allocate(pages + 1)?;
+    Some(AREA_BASE + first as u64 * PAGE_SIZE)
+}
+
+fn release_area(address: u64, pages: usize) {
+    let first = ((address - AREA_BASE) / PAGE_SIZE) as usize;
+    let result = AREA.lock().as_mut().map(|area| area.free(first, pages + 1));
+    assert!(result == Some(Ok(())), "kernel address {address:#x} was freed twice");
+}
+
+fn map_block(pages: usize) -> Option<u64> {
+    let start = reserve_area(pages)?;
+    for index in 0..pages {
+        let address = start + index as u64 * PAGE_SIZE;
+        let mapped = allocate_frame().and_then(|frame| {
+            // SAFETY: the address was just reserved and the page just
+            // allocated. Only the heap gets here, and it holds its lock.
+            let mapped = unsafe { paging::map(address, frame, Kind::Memory, allocate_table) };
+            if mapped.is_none() {
+                free_frame(frame);
+            }
+            mapped
+        });
+        if mapped.is_none() {
+            // SAFETY: nobody has seen the block yet.
+            unsafe { unmap_block(start, index, pages) };
+            return None;
+        }
+    }
+    Some(start)
+}
+
+/// # Safety
+///
+/// `start` must come from `reserve_area(reserved)`, its first `mapped` pages
+/// must be mapped, and nothing may use the block afterwards.
+unsafe fn unmap_block(start: u64, mapped: usize, reserved: usize) {
+    for index in 0..mapped {
+        // SAFETY: guaranteed by the caller.
+        let frame = unsafe { paging::unmap(start + index as u64 * PAGE_SIZE) };
+        free_frame(frame.expect("a heap block was not mapped"));
+    }
+    release_area(start, reserved);
+}
+
+/// Maps device registers for good and returns their virtual address.
+///
+/// Only start-up code uses this, before anything else changes page tables.
+pub fn map_device(phys: u64, size: u64) -> Option<u64> {
+    let offset = phys % PAGE_SIZE;
+    let pages = (offset + size).div_ceil(PAGE_SIZE);
+    let start = reserve_area(pages as usize)?;
+    for at in (0..pages).map(|index| index * PAGE_SIZE) {
+        // SAFETY: the address was just reserved. Mapping alone does not touch
+        // the device. The caller knows what lies at `phys`.
+        unsafe { paging::map(start + at, phys - offset + at, Kind::Device, allocate_table)? };
+    }
+    Some(start + offset)
+}
+
+pub struct Usage {
+    pub free: u64,
+    /// Pages the heap holds right now.
+    pub heap: u64,
+}
+
+pub fn usage() -> Usage {
+    let free = FRAMES.lock().as_ref().map_or(0, Bitmap::free_pages);
+    Usage { free: free as u64 * PAGE_SIZE, heap: HEAP.0.lock().pages() as u64 * PAGE_SIZE }
+}
+
+/// Takes over all free memory. Returns `None` if there is not enough.
+///
+/// # Safety
+///
+/// May be called once, with the memory map from the bootloader, after the
+/// kernel has stopped using the firmware's tables and the identity map.
+pub unsafe fn init(regions: &[MemoryRegion]) -> Option<()> {
+    let free = |region: &&MemoryRegion| {
+        matches!(region.kind, MemoryKind::USABLE | MemoryKind::LOADER) && region.end() > LOW_MEMORY
+    };
+    let top = regions.iter().filter(free).map(MemoryRegion::end).max()?;
+    let pages = (top / PAGE_SIZE) as usize;
+    let words = Bitmap::words_for(pages);
+    let map_pages = (words as u64 * 8).div_ceil(PAGE_SIZE);
+    let home = regions
+        .iter()
+        .filter(free)
+        .find(|region| region.start >= LOW_MEMORY && region.pages >= map_pages)?
+        .start;
+    // SAFETY: the range is free memory inside the direct map. It is left out
+    // below, so nothing else ever gets it.
+    let storage = unsafe {
+        let start = (DIRECT_MAP_BASE + home) as *mut u64;
+        start.write_bytes(0, words);
+        core::slice::from_raw_parts_mut(start, words)
+    };
+    let mut frames = Bitmap::new(storage, pages)?;
+    for region in regions.iter().filter(free) {
+        let mut start = region.start.max(LOW_MEMORY) / PAGE_SIZE;
+        if region.start == home {
+            start += map_pages;
+        }
+        let count = region.end() / PAGE_SIZE - start;
+        frames.free(start as usize, count as usize).ok()?;
+    }
+
+    let area_pages = Bitmap::words_for(AREA_PAGES).div_ceil(PAGE_SIZE as usize / 8);
+    let area_home = frames.allocate(area_pages)? as u64 * PAGE_SIZE;
+    // SAFETY: these pages were just allocated and lie in the direct map.
+    let storage = unsafe {
+        let start = (DIRECT_MAP_BASE + area_home) as *mut u64;
+        start.write_bytes(0, Bitmap::words_for(AREA_PAGES));
+        core::slice::from_raw_parts_mut(start, Bitmap::words_for(AREA_PAGES))
+    };
+    let mut area = Bitmap::new(storage, AREA_PAGES)?;
+    area.free(0, AREA_PAGES).ok()?;
+
+    *FRAMES.lock() = Some(frames);
+    *AREA.lock() = Some(area);
+    Some(())
+}
+
+/// Uses the heap in every way it supports and checks that all of it returns.
+pub fn self_test() -> bool {
+    use alloc::boxed::Box;
+    use alloc::vec::Vec;
+
+    let before = usage();
+    let contents_ok = {
+        let mut small: Vec<Box<u64>> = (0..500).map(Box::new).collect();
+        // Needs several pages and moves as it grows.
+        let large: Vec<u32> = (0..20_000).collect();
+        small.retain(|n| **n % 3 != 0);
+        small.iter().map(|n| **n).sum::<u64>() == 83_167
+            && large.iter().enumerate().all(|(i, &n)| i as u32 == n)
+    };
+    let after = usage();
+    // Empty slabs and new page tables may stay, but no more than a few pages.
+    contents_ok && before.free - after.free <= 16 * PAGE_SIZE && after.heap <= 8 * PAGE_SIZE
+}
 
 /// # Safety
 ///

@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.0.2 (30 December 2026)
+
+- Processor faults are reported on the screen and in the log
+- Page allocator, kernel heap and guard pages
+- Interrupts through the APIC
+- Timer without a regular tick, and a processor that sleeps when idle
+- Keyboard input, United Kingdom layout
+- PCI device detection
+- Live memory use, processor use and running time on the start screen
 
 - The official Luxe OS logo replaces the placeholder
 - Runs in VirtualBox 7.2

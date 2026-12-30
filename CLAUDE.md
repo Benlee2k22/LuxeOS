@@ -5,8 +5,13 @@ The owner works on Windows. Tagline: "More performance. Less noise."
 
 ## Status
 
-Phase 1 is complete at version 0.0.1 and waits for the owner's review. **Do not
-start Phase 2 until the owner says so.** The task list for it is in ROADMAP.md.
+Phases 1 and 2 are complete at version 0.0.2. **Do not start Phase 3 until the
+owner says so.** The task list for it is in ROADMAP.md.
+
+The owner tests in VirtualBox 7.2 on Windows (Ryzen 7 3700X). After each update,
+replace `build/virtualbox/luxe-os.vdi` in their `Documents\luxe-os` folder, so
+that they only have to press Start. The machine must be off for that. Leave
+`luxe-os.vbox` alone, because VirtualBox keeps its settings there.
 
 ## Start here
 
@@ -27,8 +32,6 @@ start Phase 2 until the owner says so.** The task list for it is in ROADMAP.md.
 
 ## Things that are easy to get wrong
 
-- The kernel still uses the **firmware's GDT**, which lies in memory the map
-  calls usable. Load our own GDT before the page allocator hands out any memory.
 - The live page tables, boot stack, `BootInfo`, region array and back buffer are
   all in regions marked `KERNEL`. Only `USABLE` memory is free.
 - Never pass UEFI a memory type of 0x8000_0000 or above. VirtualBox's firmware
@@ -38,8 +41,14 @@ start Phase 2 until the owner says so.** The task list for it is in ROADMAP.md.
 - Raise `PROTOCOL_VERSION` when `BootInfo` changes.
 - The kernel is built without SSE. Do not use floating point in it.
 - The framebuffer is left out of the direct map. Use `FRAMEBUFFER_BASE`.
-- `SpinLock` does not disable interrupts. Fix that before the first interrupt
-  handler takes a lock.
+- `SpinLock` turns interrupts off while held. Keep those sections short, and
+  never sleep inside one.
+- Locks are always taken in this order: heap, kernel area, physical pages.
+- `paging::unmap` only flushes the current processor. This must change before a
+  second one runs.
+- Interrupt handlers must not allocate memory or draw.
+- Never log typed text outside the `input-test` feature. It is private.
+- The first 1 MB of memory is kept free for starting other processors.
 - `xtask` finds text such as `BOOT COMPLETE` in the serial log. Keep these lines,
   or change `scripts/xtask/src/boot_test.rs` with them.
 

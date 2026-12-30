@@ -12,7 +12,7 @@ struct Style {
     tracking: f32,
 }
 
-const EXTRA: &str = "…·×–—’“”°é";
+const EXTRA: &str = "…·×–—’“”°é£€¬¦";
 
 const STYLES: [Style; 3] = [
     Style { name: "title", source: "Regular", pixels: 24.0, tracking: -0.012 },

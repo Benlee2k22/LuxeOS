@@ -1,5 +1,10 @@
 //! Code that only makes sense on x86_64.
+pub mod apic;
 pub mod clock;
 pub mod cpu;
+pub mod gdt;
+pub mod interrupts;
 pub mod paging;
+pub mod pci;
 pub mod port;
+pub mod ps2;

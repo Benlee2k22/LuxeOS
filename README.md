@@ -5,17 +5,21 @@ More performance. Less noise.
 Luxe OS is a new operating system written in Rust, with its own kernel. It is
 not based on Linux, Windows or any other system.
 
-![The Luxe OS 0.0.1 start-up screen in QEMU](docs/screenshots/phase-1-boot.png)
+![The Luxe OS start screen in QEMU](docs/screenshots/phase-2-start.png)
 
-**Version 0.0.1 is the bootable foundation.** It starts, checks the computer,
-shows what it found and then idles. There is no keyboard input, no storage and
-no desktop yet. See [ROADMAP.md](ROADMAP.md).
+**Version 0.0.2 has a working kernel core.** It manages memory, handles
+interrupts, reads the keyboard and sleeps when there is nothing to do. There are
+no programs, no storage and no desktop yet. See [ROADMAP.md](ROADMAP.md).
 
 ## Run it
 
 Luxe OS runs in QEMU, a virtual machine. It never touches your real disks.
 
-**Windows:** install QEMU, then double-click `run.cmd`.
+**VirtualBox:** open `build/virtualbox/luxe-os.vbox` and press Start. The
+processor's virtualisation feature (AMD-V or VT-x) must be on in the BIOS.
+`cargo xtask virtualbox` creates these files.
+
+**Windows with QEMU:** install QEMU, then double-click `run.cmd`.
 
 ```
 winget install SoftwareFreedomConservancy.QEMU

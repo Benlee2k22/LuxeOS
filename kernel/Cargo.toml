@@ -12,14 +12,25 @@ path = "src/main.rs"
 test = false
 bench = false
 
+# Each of these makes a special build for `cargo xtask test`.
 [features]
-# Panics on purpose after start-up. Used by `cargo xtask test`.
+# Panics after start-up.
 panic-test = []
+# Reads from address 0 after start-up.
+fault-test = []
+# Uses up the kernel stack after start-up.
+overflow-test = []
+# Writes typed text and idle time to the serial port. Never use this for
+# anything but tests, because it records what is typed.
+input-test = []
 
 [dependencies]
 luxe-acpi.workspace = true
 luxe-boot-protocol.workspace = true
 luxe-graphics.workspace = true
+luxe-keyboard.workspace = true
+luxe-memory.workspace = true
+luxe-pci.workspace = true
 
 [lints]
 workspace = true

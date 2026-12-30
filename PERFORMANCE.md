@@ -11,6 +11,26 @@ Only real measurements go in this file, with the setup they came from.
 | Base installation | below 3 GB | No installer yet |
 | Boot time | below 5 s on suitable hardware | Not measured on hardware |
 
+## 0.0.2 (30 December 2026)
+
+Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.
+
+| Machine | Firmware | Bootloader | Kernel | Memory kept by the bootloader for the kernel |
+|---|---|---|---|---|
+| 512 MB, 2 CPUs, 1280×800, virtio | 1386 ms | 23 ms | 46 ms | 4.7 MB |
+| 128 MB, 1 CPU, 1024×768, IDE | 1543 ms | 77 ms | 35 ms | 3.8 MB |
+| 6 GB, 4 CPUs, 1920×1080, NVMe | 1248 ms | 23 ms | 71 ms | 8.7 MB |
+| 512 MB, 2 CPUs, 2880×1800, SATA | 1480 ms | 31 ms | 67 ms | 20.6 MB |
+
+- The kernel does much more at start-up than in 0.0.1: it builds the page map,
+  tests the heap, starts interrupts, waits 2 ms for a test interrupt and scans
+  PCI.
+- After start-up the kernel uses less than 1 MB on top of this. The start screen
+  shows the live figure, which was 4.7 MB in total at 1280×800.
+- Idle: over one second without input the processor slept for 99.96% of the
+  time and woke 2 time(s), to update the clock on the screen.
+- The kernel file is 653 KB.
+
 ## 0.0.1 (30 December 2026)
 
 QEMU 8.2.2 with software emulation (no hardware acceleration), OVMF 2024.02, on

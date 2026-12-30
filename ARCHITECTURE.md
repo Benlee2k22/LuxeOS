@@ -9,10 +9,12 @@
    ends UEFI Boot Services.
 4. It switches to the new page tables and stack and calls the kernel's `_start`.
    The bootloader is never used again.
-5. The kernel removes the bootloader's temporary mapping, checks all page
-   permissions, reads the memory map, processor and ACPI tables, and measures
-   its clock. Each step shows on the screen when it has finished.
-6. The kernel halts the processor. Nothing polls.
+5. The kernel installs its own segments and fault handlers, removes the
+   bootloader's temporary mapping and checks all page permissions.
+6. It takes over free memory, starts the heap, the interrupt controllers, the
+   timer and the keyboard, and looks for PCI devices. Each step shows on the
+   screen when it has finished.
+7. It handles events and sleeps in between.
 
 ## Crates
 
@@ -22,6 +24,9 @@
 | `bootloader/protocol/` | `luxe-boot-protocol` | Data passed to the kernel, ELF reader, memory map |
 | `kernel/` | `luxe-kernel` | The kernel |
 | `architecture/acpi/` | `luxe-acpi` | ACPI table reader, no unsafe code |
+| `memory/` | `luxe-memory` | Page allocator and heap |
+| `drivers/keyboard/` | `luxe-keyboard` | Scan codes to keys, no unsafe code |
+| `drivers/pci/` | `luxe-pci` | PCI device search, no unsafe code |
 | `graphics/` | `luxe-graphics` | Software drawing, no unsafe code |
 | `scripts/xtask/` | `xtask` | Build, run and test tool for the host |
 
@@ -36,12 +41,32 @@ tool uses `fontdue` and `png`.
 |---|---|---|
 | `0x0` to `0x7fff_ffff_ffff` | Empty. Will hold user programs | none |
 | `0xffff_8000_0000_0000` | All physical memory | read, write |
+| `0xffff_c000_0000_0000` | Large heap blocks and device registers, 1 GiB | read, write |
 | `0xffff_ff00_0000_0000` | Framebuffer, write-combining | read, write |
 | `0xffff_ffff_8000_0000` | Kernel image | per section |
 | below `0xffff_ffff_f000_0000` | Boot stack, 64 KiB, with an unmapped page below | read, write |
 
 No page is both writable and executable. The kernel checks every entry at
 start-up and panics if one is.
+
+## Memory
+
+- **Pages.** One bit per 4 KB page says whether it is in use. That costs 32 KB
+  per gigabyte.
+- **Heap.** Requests up to 1 KB share a page with others of the same size. Pages
+  that become empty go back at once. Larger requests get their own pages, with
+  an unmapped page behind them that catches overruns.
+- Pages may come from anywhere in memory, so large requests work even when free
+  memory is in small pieces.
+
+## Interrupts and time
+
+- Every vector has a handler. Faults in the kernel end in a report. Serious
+  faults have their own stack, so a full stack is reported too.
+- There is no regular tick. The timer is set for the next thing that has to
+  happen, and the processor sleeps until then.
+- The keyboard handler only stores the byte. Everything else happens outside
+  the handler.
 
 ## Main decisions
 
