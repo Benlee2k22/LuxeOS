@@ -4,17 +4,25 @@ use luxe_pci::{Address, ConfigSpace};
 
 use super::port;
 
-/// Used by start-up code on the first processor only.
+/// Used by start-up code only, which runs in one thread.
 pub struct PciPorts;
+
+fn selector(address: Address, offset: u8) -> u32 {
+    1 << 31
+        | u32::from(address.bus) << 16
+        | u32::from(address.device & 31) << 11
+        | u32::from(address.function & 7) << 8
+        | u32::from(offset & !3)
+}
 
 impl ConfigSpace for PciPorts {
     fn read(&mut self, address: Address, offset: u8) -> u32 {
-        port::read_pci(
-            1 << 31
-                | u32::from(address.bus) << 16
-                | u32::from(address.device & 31) << 11
-                | u32::from(address.function & 7) << 8
-                | u32::from(offset & !3),
-        )
+        port::read_pci(selector(address, offset))
+    }
+
+    fn write(&mut self, address: Address, offset: u8, value: u32) {
+        // SAFETY: only drivers use this, to turn on devices they control. They
+        // tell a device which memory to use only after preparing it.
+        unsafe { port::write_pci(selector(address, offset), value) };
     }
 }

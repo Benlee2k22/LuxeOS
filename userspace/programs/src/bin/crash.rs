@@ -6,13 +6,14 @@
 use core::arch::asm;
 use core::hint::black_box;
 
-use luxe_sdk::print;
+use luxe_sdk::{Arguments, print};
 
 luxe_sdk::program!(main);
 
 static mut DATA: [u8; 16] = [0xc3; 16];
 
-fn main(rule: u64) {
+fn main() {
+    let rule = Arguments::get().next_number().unwrap_or(0);
     print!("Breaking rule {rule}");
     // SAFETY: not safe at all. That is the point of this program.
     unsafe {
@@ -23,7 +24,7 @@ fn main(rule: u64) {
             // All physical memory, through the kernel's map.
             2 => (black_box(0xffff_8000_0010_0000u64) as *mut u64).write_volatile(1),
             // Its own code, which is read-only.
-            3 => (main as fn(u64) as usize as *mut u8).write_volatile(0),
+            3 => (main as fn() as usize as *mut u8).write_volatile(0),
             // Data as code.
             4 => {
                 let code: extern "C" fn() = core::mem::transmute(&raw const DATA);

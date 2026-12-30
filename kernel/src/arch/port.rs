@@ -32,6 +32,28 @@ impl Port {
     }
 }
 
+/// Writes a 32-bit PCI configuration register.
+///
+/// # Safety
+///
+/// Changing the settings of a device must not break memory safety. The caller
+/// must hold a lock, because this takes two steps.
+pub unsafe fn write_pci(selector: u32, value: u32) {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        asm!(
+            "out dx, eax",
+            "mov dx, 0xcfc",
+            "mov eax, {value:e}",
+            "out dx, eax",
+            value = in(reg) value,
+            inout("dx") 0xcf8u16 => _,
+            inout("eax") selector => _,
+            options(nomem, nostack, preserves_flags)
+        );
+    }
+}
+
 /// Reads a 32-bit PCI configuration register through ports 0xCF8 and 0xCFC.
 ///
 /// The caller must hold a lock, because this takes two steps.

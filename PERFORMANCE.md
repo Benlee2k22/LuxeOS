@@ -11,6 +11,37 @@ Only real measurements go in this file, with the setup they came from.
 | Base installation | below 3 GB | No installer yet |
 | Boot time | below 5 s on suitable hardware | Not measured on hardware |
 
+## 0.0.4 (30 December 2026)
+
+Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.
+
+| Machine | Firmware | Bootloader | Kernel |
+|---|---|---|---|
+| 512 MB, 2 CPUs, 1280×800, virtio | 1392 ms | 24 ms | 298 ms |
+| 128 MB, 1 CPU, 1024×768, SATA | 1407 ms | 16 ms | 229 ms |
+| 6 GB, 4 CPUs, 1920×1080, NVMe | 1471 ms | 29 ms | 565 ms |
+| 512 MB, 2 CPUs, 2880×1800, SATA | 1502 ms | 32 ms | 308 ms |
+
+- Start-up takes about 200 ms longer than in 0.0.3. The kernel now starts the
+  disk, tests it with 300 KB, reads every program from it, and runs four programs
+  that create, read and delete 32 files of 20 KB in total.
+- Writing 300 KB took 3 to 7 ms with a temporary disk image and 29 to 35 ms with
+  one that keeps its contents. Reading it back took 1.5 to 4.2 ms.
+- Memory in use at 1280×800: 7.0 MB after start-up. The disk cache grows with
+  use, up to a sixteenth of the memory and 32 MB at most.
+- Idle: 99.95% of the time asleep, 3 wake-ups in one second.
+- The kernel file is 924 KB.
+
+Reliability:
+
+- 140 starts out of 140 passed all checks: 40 each with 2 and 4 processors, 20
+  each with 3, 8 and 16.
+- Two soak tests of 100 seconds ran 1,464 typed commands. The kernel reported no
+  error.
+- 55 power cuts at random moments while programs changed files, on one disk after
+  another. Every start afterwards passed all checks. `fsck.fat` found no damage. In
+  20 cases it found space that was marked as used without need.
+
 ## 0.0.3 (30 December 2026)
 
 Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.
@@ -62,7 +93,7 @@ a cloud machine with 2 processors. Values are from one run of `cargo xtask test`
 Emulation is much slower than real hardware and varies from run to run, so
 compare these numbers only with others from the same setup.
 
-| Machine | Firmware | Bootloader | Kernel | 573 KB, of which about 340 KB is the logo and 170 KB is font data |
+| Machine | Firmware | Bootloader | Kernel | Kernel memory |
 |---|---|---|---|---|
 | 512 MB, 2 CPUs, 1280×800, virtio | 1346 ms | 21 ms | 33 ms | 4.3 MB |
 | 128 MB, 1 CPU, 1024×768, SATA | 1352 ms | 10 ms | 27 ms | 3.4 MB |
@@ -79,7 +110,7 @@ compare these numbers only with others from the same setup.
 VirtualBox 7.2.24 with AMD-V, Windows 11, Ryzen 7 3700X, 512 MB, 2 processors,
 1024×768. One run, before the logo was replaced.
 
-| Firmware | Bootloader | Kernel | 573 KB, of which about 340 KB is the logo and 170 KB is font data |
+| Firmware | Bootloader | Kernel | Kernel memory |
 |---|---|---|---|
 | 514 ms | 12 ms | 35 ms | 3.4 MB |
 

@@ -20,7 +20,7 @@ const AREA_PAGES: usize = (1 << 30) / PAGE_SIZE as usize;
 static AREA: SpinLock<Option<Bitmap>> = SpinLock::new(None);
 
 /// Memory below this address stays unused. Other processors can only start
-/// there, which Phase 3 needs.
+/// there.
 const LOW_MEMORY: u64 = 1024 * 1024;
 
 #[global_allocator]
@@ -156,6 +156,18 @@ unsafe fn unmap_block(start: u64, mapped: usize, reserved: usize) {
         free_frame(frame.expect("a kernel block was not mapped"));
     }
     release_area(start, reserved);
+}
+
+/// Reserves zeroed memory in one piece, as devices need it, and returns its
+/// physical address. It stays reserved for good.
+pub fn allocate_block(size: usize) -> Option<u64> {
+    let pages = size.div_ceil(PAGE_SIZE as usize);
+    let address = FRAMES.lock().as_mut()?.allocate(pages)? as u64 * PAGE_SIZE;
+    // SAFETY: the pages were just allocated and are part of the direct map.
+    unsafe {
+        ((DIRECT_MAP_BASE + address) as *mut u8).write_bytes(0, pages * PAGE_SIZE as usize);
+    }
+    Some(address)
 }
 
 /// Maps device registers for good and returns their virtual address.

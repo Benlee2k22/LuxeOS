@@ -4,12 +4,12 @@
 //! project folder, and the virtual machine only sees the disk image made here.
 
 mod boot_test;
-mod fat32;
 mod fonts;
 mod image;
 mod logo;
 mod qemu;
 mod qmp;
+mod sparse;
 mod virtualbox;
 
 use std::path::{Path, PathBuf};
@@ -20,7 +20,7 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HELP: &str = "\
 Usage: cargo xtask <command>
 
-  run         Build Luxe OS and start it in QEMU
+  run         Build Luxe OS and start it in QEMU. Files you save are kept
   build       Build the bootable disk image, build/luxe-os.img
   virtualbox  Build a disk and machine for VirtualBox
   test        Boot automatically, check the results and save screenshots
@@ -53,10 +53,14 @@ fn dispatch(arguments: &[String]) -> Result<()> {
     match command.as_str() {
         "run" => {
             let machine = qemu::Machine::from_arguments(rest)?;
-            qemu::run_window(&machine, &build_image(&[])?)
+            build_image(&[])?;
+            qemu::run_window(&machine, &virtualbox::create(image::create(&contents()?)?)?)
         }
         "build" => build_image(&[]).map(|_| ()),
-        "virtualbox" => virtualbox::create(&build_image(&[])?).map(|_| ()),
+        "virtualbox" => {
+            build_image(&[])?;
+            virtualbox::create(image::create(&contents()?)?).map(|_| ())
+        }
         "test" => boot_test::run(),
         "check" => check(),
         "fonts" => fonts::generate(),
@@ -98,12 +102,9 @@ fn target_folder() -> PathBuf {
     root().join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()))
 }
 
-pub fn bootloader_path() -> PathBuf {
-    target_folder().join("x86_64-unknown-uefi/release/luxe-boot.efi")
-}
-
 /// The programs that go on the disk image, from `userspace/programs`.
-const PROGRAMS: [&str; 4] = ["check", "clock", "crash", "primes"];
+const PROGRAMS: [&str; 10] =
+    ["check", "clock", "crash", "delete", "folder", "list", "primes", "rename", "show", "write"];
 
 /// Builds everything and puts them on a disk image.
 ///
@@ -141,35 +142,44 @@ pub fn build_image(kernel_features: &[&str]) -> Result<PathBuf> {
     }
     execute(&mut kernel)?;
 
-    let bootloader = std::fs::read(bootloader_path())?;
-    let kernel = std::fs::read(target_folder().join("x86_64-unknown-none/release/luxe-kernel"))?;
-
-    let programs = PROGRAMS
-        .iter()
-        .map(|&name| {
-            let path = target_folder().join("x86_64-unknown-none/release").join(name);
-            Ok((name, std::fs::read(path)?))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let programs = image::archive(&programs)?;
-
+    let contents = contents()?;
     let name = ["luxe-os"].iter().chain(kernel_features).copied().collect::<Vec<_>>().join("-");
     let path = output()?.join(format!("{name}.img"));
-    image::create(&path, &bootloader, &kernel, &programs)?;
+    image::save(&image::create(&contents)?, &path)?;
+    let programs: usize = contents.programs.iter().map(|(_, program)| program.len()).sum();
     println!(
         "Created {} (bootloader {} KiB, kernel {} KiB, programs {} KiB)",
         path.display(),
-        bootloader.len().div_ceil(1024),
-        kernel.len().div_ceil(1024),
-        programs.len().div_ceil(1024)
+        contents.bootloader.len().div_ceil(1024),
+        contents.kernel.len().div_ceil(1024),
+        programs.div_ceil(1024)
     );
     Ok(path)
 }
 
+/// Collects what was built last.
+pub fn contents() -> Result<image::Contents> {
+    let folder = target_folder().join("x86_64-unknown-none/release");
+    let programs = PROGRAMS
+        .iter()
+        .map(|&name| Ok((name, std::fs::read(folder.join(name))?)))
+        .collect::<Result<Vec<_>>>()?;
+    Ok(image::Contents {
+        bootloader: std::fs::read(
+            target_folder().join("x86_64-unknown-uefi/release/luxe-boot.efi"),
+        )?,
+        kernel: std::fs::read(folder.join("luxe-kernel"))?,
+        programs,
+    })
+}
+
 fn check() -> Result<()> {
     let libraries = [
+        "luxe-abi",
         "luxe-acpi",
+        "luxe-block",
         "luxe-boot-protocol",
+        "luxe-fat32",
         "luxe-graphics",
         "luxe-keyboard",
         "luxe-memory",

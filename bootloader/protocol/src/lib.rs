@@ -5,7 +5,6 @@
 //! structure.
 #![cfg_attr(not(test), no_std)]
 
-pub mod archive;
 pub mod elf;
 pub mod memory;
 
@@ -14,7 +13,7 @@ pub use memory::{MemoryKind, MemoryRegion, MemorySummary};
 /// Identifies a valid [`BootInfo`]: "LUXEBOOT" in ASCII.
 pub const BOOT_MAGIC: u64 = u64::from_be_bytes(*b"LUXEBOOT");
 /// Increase whenever the layout of [`BootInfo`] changes.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 pub const PAGE_SIZE: u64 = 4096;
 pub const LARGE_PAGE_SIZE: u64 = 2 * 1024 * 1024;
@@ -87,9 +86,6 @@ pub struct BootInfo {
     pub rsdp: u64,
     /// Size in bytes of the loaded kernel image, rounded up to whole pages.
     pub kernel_size: u64,
-    /// Virtual address and size of the program archive, or 0. See [`archive`].
-    pub programs: u64,
-    pub programs_size: u64,
     /// Time stamp counter when the bootloader started.
     pub loader_start_tsc: u64,
     pub uefi_major: u16,

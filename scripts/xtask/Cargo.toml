@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 fontdue = "0.9.3"
+luxe-block.workspace = true
+luxe-fat32.workspace = true
 png = "0.18"
 
 [lints]

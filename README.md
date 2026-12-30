@@ -5,11 +5,11 @@ More performance. Less noise.
 Luxe OS is a new operating system written in Rust, with its own kernel. It is
 not based on Linux, Windows or any other system.
 
-![The Luxe OS start screen in QEMU](docs/screenshots/phase-3-programs.png)
+![The Luxe OS start screen in QEMU](docs/screenshots/phase-4-files.png)
 
-**Version 0.0.3 runs programs.** Several run at once on all processor cores, each
-in its own protected memory. When one crashes, everything else goes on. There is
-no access to files and no desktop yet. See [ROADMAP.md](ROADMAP.md).
+**Version 0.0.4 saves files.** Programs create, read, change and delete files and
+folders, and everything is still there after a restart. Several programs run at
+once, each in its own protected memory. There is no terminal and no desktop yet. See [ROADMAP.md](ROADMAP.md).
 
 ## Run it
 
@@ -39,11 +39,19 @@ Type a program's name and press Enter:
 
 | Command | What it does |
 |---|---|
+| `write note.txt Hello` | Saves a text file |
+| `show note.txt` | Shows the first line of a text file |
+| `list` or `list system` | Lists a folder |
+| `folder Notes` | Creates a folder |
+| `rename note.txt Notes/first.txt` | Renames or moves a file or folder |
+| `delete Notes/first.txt` | Deletes a file or an empty folder |
 | `primes` | Counts the primes below one billion on every core |
 | `crash 0` to `crash 12` | Breaks a rule on purpose and is stopped |
 | `check` | Tests the kernel from inside a program |
 | `clock` | Shows how long the system has been running |
 | `stop primes` | Ends a program |
+
+Put names with spaces in quotation marks: `write "Shopping list.txt" Milk`.
 
 ## Documents
 

@@ -13,7 +13,6 @@ use crate::{VERSION, kinfo, kwarn, line};
 pub enum Step {
     Log,
     Exceptions,
-    Display,
     Protection,
     Memory,
     Heap,
@@ -22,16 +21,17 @@ pub enum Step {
     Timer,
     Keyboard,
     Devices,
+    Disk,
+    Files,
     Cores,
     Programs,
     Isolation,
 }
 
 impl Step {
-    pub const ALL: [(Step, &'static str); 14] = [
+    pub const ALL: [(Step, &'static str); 15] = [
         (Step::Log, "Kernel log"),
         (Step::Exceptions, "Fault reports"),
-        (Step::Display, "Display"),
         (Step::Protection, "Protection"),
         (Step::Memory, "Memory"),
         (Step::Heap, "Heap"),
@@ -40,6 +40,8 @@ impl Step {
         (Step::Timer, "Timer"),
         (Step::Keyboard, "Keyboard"),
         (Step::Devices, "Devices"),
+        (Step::Disk, "Disk"),
+        (Step::Files, "Files"),
         (Step::Cores, "Cores"),
         (Step::Programs, "Programs"),
         (Step::Isolation, "Isolation"),
@@ -57,12 +59,14 @@ pub enum Detail {
     Memory,
     Graphics,
     Storage,
+    Files,
     Firmware,
     Platform,
     MemoryUse,
     ProcessorUse,
     Running,
     Uptime,
+    Starts,
 }
 
 impl Detail {
@@ -73,12 +77,14 @@ impl Detail {
             Self::Memory => "Memory",
             Self::Graphics => "Graphics",
             Self::Storage => "Storage",
+            Self::Files => "Files",
             Self::Firmware => "Firmware",
             Self::Platform => "Platform",
             Self::MemoryUse => "Memory use",
             Self::ProcessorUse => "Processor use",
             Self::Running => "Running",
             Self::Uptime => "Running for",
+            Self::Starts => "Starts",
         }
     }
 }
@@ -110,8 +116,9 @@ struct Layout {
     footer: i32,
 }
 
-const HINT: &str = "Type primes, crash or check and press Enter. To end one: stop primes";
-const ROW: i32 = 28;
+const HINT: &str =
+    "Type: write note.txt Hello, then: show note.txt. Also: list, folder, rename, delete, primes";
+const ROW: i32 = 26;
 const LABEL: i32 = 120;
 const GAP: i32 = 48;
 const INDENT: i32 = 22;
@@ -331,7 +338,7 @@ fn draw_marked_row(display: &mut Display, row: i32, mark: Mark, label: &str, val
 
 fn draw_row(display: &mut Display, (x, y): (i32, i32), width: i32, label: &str, value: &str) {
     let s = display.scale;
-    let area = Rect::new(x, y - 20 * s, width, ROW * s);
+    let area = Rect::new(x, y - 19 * s, width, ROW * s);
     display.surface.fill(area, palette::MIDNIGHT_BLACK);
     display.surface.text(&display.fonts.body, x, y, palette::SECONDARY_TEXT, label);
     display.surface.text_within(

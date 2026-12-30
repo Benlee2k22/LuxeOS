@@ -1,16 +1,18 @@
 //! Programs: their address space, their threads and how they end.
 
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use luxe_abi::{Error, MEMORY_LIMIT};
+use luxe_abi::{Error, MEMORY_LIMIT, OPEN_LIMIT};
 use luxe_boot_protocol::elf::Elf;
 use luxe_boot_protocol::{DIRECT_MAP_BASE, PAGE_SIZE};
 
 use crate::arch::paging::{self, Kind};
-use crate::arch::tlb;
+use crate::arch::{interrupts, tlb};
+use crate::files::Opened;
 use crate::sched::{self, Priority, Thread, Work};
 use crate::sync::SpinLock;
 use crate::{kinfo, memory, session};
@@ -141,6 +143,17 @@ impl AddressSpace {
         })
     }
 
+    fn write(&mut self, address: u64, from: &[u8]) -> Result<(), Error> {
+        let mut done = 0;
+        self.for_pieces(address, from.len() as u64, true, |to, size| {
+            for (offset, &byte) in from[done..done + size].iter().enumerate() {
+                // SAFETY: as in `read`, and the program may write to the page.
+                unsafe { to.add(offset).write_volatile(byte) };
+            }
+            done += size;
+        })
+    }
+
     /// Fills memory that no thread uses yet, whatever its permissions.
     fn load(&mut self, address: u64, contents: &[u8]) -> Result<(), Error> {
         let mut done = 0;
@@ -210,12 +223,29 @@ impl Drop for AddressSpace {
     }
 }
 
+/// Something a program has open.
+pub struct Handle {
+    pub item: Opened,
+    pub writable: bool,
+}
+
+#[derive(Default)]
+struct Handles {
+    open: BTreeMap<u64, Arc<Handle>>,
+    last: u64,
+}
+
 pub struct Process {
     pub id: u64,
     pub name: String,
+    /// The text that followed the name.
+    pub arguments: String,
     root: u64,
     space: SpinLock<AddressSpace>,
+    handles: SpinLock<Handles>,
     threads: AtomicUsize,
+    /// All threads have ended and all files are closed.
+    over: AtomicBool,
     /// The threads must end as soon as they are about to return to the program.
     stopping: AtomicBool,
     ending: SpinLock<Option<Ending>>,
@@ -225,13 +255,15 @@ pub struct Process {
 
 #[derive(Debug)]
 pub enum StartError {
+    /// The file could not be read.
+    File(Error),
     Damaged,
     OutOfMemory,
 }
 
 impl Process {
-    /// Loads a program and starts it. `value` is passed to it.
-    pub fn start(name: &str, file: &[u8], value: u64) -> Result<Arc<Self>, StartError> {
+    /// Loads a program and starts it.
+    pub fn start(name: &str, file: &[u8], arguments: &str) -> Result<Arc<Self>, StartError> {
         let elf = Elf::parse(file).map_err(|_| StartError::Damaged)?;
         let mut space = AddressSpace::new().ok_or(StartError::OutOfMemory)?;
         for segment in elf.segments() {
@@ -259,16 +291,19 @@ impl Process {
         let process = Arc::new(Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
             name: name.into(),
+            arguments: arguments.into(),
             root: space.root,
             space: SpinLock::new(space),
+            handles: SpinLock::new(Handles::default()),
             threads: AtomicUsize::new(0),
+            over: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             ending: SpinLock::new(None),
             output: SpinLock::new(String::new()),
             members: SpinLock::new(Vec::new()),
         });
         // A call would have pushed a return address, which the code expects.
-        Self::start_thread(&process, elf.entry, USER_END - 8, value)
+        Self::start_thread(&process, elf.entry, USER_END - 8, 0)
             .map_err(|_| StartError::OutOfMemory)?;
         Ok(process)
     }
@@ -322,9 +357,9 @@ impl Process {
         }
     }
 
-    /// How the program ended, or `None` while it still has threads.
+    /// How the program ended, or `None` while it still has threads or files.
     pub fn ending(&self) -> Option<Ending> {
-        if self.threads.load(Ordering::SeqCst) > 0 {
+        if !self.over.load(Ordering::SeqCst) {
             return None;
         }
         self.ending.lock().clone()
@@ -343,6 +378,35 @@ impl Process {
         self.space.lock().read(address, into)
     }
 
+    pub fn write(&self, address: u64, from: &[u8]) -> Result<(), Error> {
+        self.space.lock().write(address, from)
+    }
+
+    /// Keeps something open for the program and returns its number.
+    pub fn add_handle(&self, handle: Handle) -> Result<u64, Error> {
+        // Closing takes time, so it must happen after the lock opens again.
+        let handle = Arc::new(handle);
+        let mut handles = self.handles.lock();
+        if handles.open.len() >= OPEN_LIMIT {
+            drop(handles);
+            return Err(Error::BadHandle);
+        }
+        handles.last += 1;
+        let number = handles.last;
+        handles.open.insert(number, handle);
+        Ok(number)
+    }
+
+    pub fn handle(&self, number: u64) -> Result<Arc<Handle>, Error> {
+        self.handles.lock().open.get(&number).cloned().ok_or(Error::BadHandle)
+    }
+
+    /// Takes a handle away from the program. It closes when the last call that
+    /// uses it is over.
+    pub fn remove_handle(&self, number: u64) -> Result<Arc<Handle>, Error> {
+        self.handles.lock().open.remove(&number).ok_or(Error::BadHandle)
+    }
+
     pub fn map(&self, bytes: u64) -> Result<u64, Error> {
         self.space.lock().map(bytes)
     }
@@ -354,12 +418,18 @@ impl Process {
 
 /// Ends the current thread of a program, and the program with its last one.
 pub fn end_thread() -> ! {
+    // The interrupt that led here is over, if there was one. Closing files
+    // needs others.
+    interrupts::enable();
     {
         let thread = sched::current();
         if let Some(process) = &thread.process {
             process.members.lock().retain(|member| member.id != thread.id);
             if process.threads.fetch_sub(1, Ordering::SeqCst) == 1 {
+                let handles = core::mem::take(&mut *process.handles.lock());
+                drop(handles);
                 process.ending.lock().get_or_insert(Ending::Finished(0));
+                process.over.store(true, Ordering::SeqCst);
                 let ending = process.ending();
                 kinfo!("program {} ({}): {ending:?}", process.id, process.name);
                 // What a program prints may be private, so it stays out of the log.

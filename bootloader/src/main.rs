@@ -56,7 +56,6 @@ fn start_kernel(loader_start_tsc: u64) -> Result<core::convert::Infallible> {
     handoff::check_processor()?;
 
     let file = read_file(cstr16!("\\luxe\\kernel.elf"))?;
-    let programs = read_file(cstr16!("\\luxe\\programs.lxa"))?;
     let elf = Elf::parse(&file).map_err(|e| format!("The kernel file is damaged ({e:?})."))?;
     if elf.start != KERNEL_BASE {
         return Err(format!("The kernel is linked at {:#x}, not {KERNEL_BASE:#x}.", elf.start));
@@ -78,12 +77,6 @@ fn start_kernel(loader_start_tsc: u64) -> Result<core::convert::Infallible> {
     let stack = allocate(KERNEL_STACK_SIZE)?;
     space.map(KERNEL_STACK_TOP - KERNEL_STACK_SIZE, stack, KERNEL_STACK_SIZE, Access::Data)?;
 
-    let programs_phys = allocate(programs.len() as u64)?;
-    // SAFETY: the allocation is new and at least this large.
-    unsafe {
-        core::ptr::copy_nonoverlapping(programs.as_ptr(), programs_phys as *mut u8, programs.len());
-    }
-
     let regions_phys = allocate(region_capacity as u64 * size_of::<MemoryRegion>() as u64)?;
     let info_phys = allocate(size_of::<BootInfo>() as u64)?;
     let uefi = system::uefi_revision();
@@ -96,8 +89,6 @@ fn start_kernel(loader_start_tsc: u64) -> Result<core::convert::Infallible> {
         framebuffer,
         rsdp: find_rsdp(),
         kernel_size: elf.end - elf.start,
-        programs: DIRECT_MAP_BASE + programs_phys,
-        programs_size: programs.len() as u64,
         loader_start_tsc,
         uefi_major: uefi.major(),
         uefi_minor: uefi.minor(),
@@ -105,7 +96,7 @@ fn start_kernel(loader_start_tsc: u64) -> Result<core::convert::Infallible> {
         firmware_vendor: firmware_vendor(),
     };
     let entry = elf.entry;
-    drop((file, programs));
+    drop(file);
 
     // SAFETY: `allocate` returned zeroed, page-aligned memory for this many
     // entries, identity-mapped by the firmware and used by nothing else.
@@ -114,7 +105,7 @@ fn start_kernel(loader_start_tsc: u64) -> Result<core::convert::Infallible> {
     };
 
     // SAFETY: no protocol, allocation or other boot services object is used
-    // past this point. both files were dropped above, `display` closed its protocol.
+    // past this point. The file was dropped above, `display` closed its protocol.
     let memory_map = unsafe { boot::exit_boot_services(Some(TEMPORARY_MEMORY)) };
 
     let mut count = 0;

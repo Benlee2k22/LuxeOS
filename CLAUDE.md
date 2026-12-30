@@ -5,13 +5,21 @@ The owner works on Windows. Tagline: "More performance. Less noise."
 
 ## Status
 
-Phases 1 to 3 are complete at version 0.0.3. **Do not start Phase 4 until the
+Phases 1 to 4 are complete at version 0.0.4. **Do not start Phase 5 until the
 owner says so.** The task list for it is in ROADMAP.md.
 
 The owner tests in VirtualBox 7.2 on Windows (Ryzen 7 3700X). After each update,
 replace `build/virtualbox/luxe-os.vdi` in their `Documents\luxe-os` folder, so
 that they only have to press Start. The machine must be off for that. Leave
 `luxe-os.vbox` alone, because VirtualBox keeps its settings there.
+
+**Their disk holds their files.** Copy it into your own `build/virtualbox/` first
+and then run `cargo xtask virtualbox`, which moves the files to the new disk. It
+says "Kept the files on the old disk". Check that nothing has changed on their
+side before you replace it.
+
+The source is public under GPL-3.0 at github.com/Benlee2k22/LuxeOS. The owner
+allowed pushing finished phases to `main`.
 
 ## Start here
 
@@ -26,7 +34,7 @@ that they only have to press Start. The machine must be off for that. Leave
 - Never invent measurements or claim that untested things work.
 - Do not base anything on Linux, Windows, Electron, Chromium or HTML.
 - Never touch physical disks, the host bootloader or firmware settings.
-- Commit finished milestones. Never push without permission.
+- Commit finished milestones. Push only what the owner has allowed.
 - Finish one phase, then stop for review.
 - Update README, ROADMAP, CHANGELOG, BUGS, PERFORMANCE and this file as you go.
 
@@ -55,7 +63,15 @@ that they only have to press Start. The machine must be off for that. Leave
   program's pointer. SMAP turns a mistake into a fault, but not every machine
   has it.
 - Changes to threads or processors need many boots, not one. Boot with 2 to 16
-  processors at least 100 times and look for anything but "14 of 14".
+  processors at least 100 times and look for anything but "15 of 15".
+- `Mutex` (in `kernel/src/mutex.rs`) sleeps while it waits. Never use it, or drop
+  a file, while holding a `SpinLock`. An assertion catches this.
+- Everything that changes files must keep the order "contents, then folder entry".
+  After changes to `luxe-fat32`, cut the power at random moments and run
+  `fsck.fat`. Only unused space that is marked as used is acceptable.
+- Only write to partitions of the kind `gpt::LUXE_DATA`.
+- Old QEMU machines (`pc`) have an IDE disk, for which there is no driver. The
+  tests add a SATA controller.
 - Interrupt handlers must not allocate memory or draw.
 - Never log typed text outside the `input-test` feature. It is private.
 - The first 1 MB of memory is only for starting other processors.

@@ -2,10 +2,12 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
-/// Reads the configuration registers of devices.
+/// Access to the configuration registers of devices.
 pub trait ConfigSpace {
     /// `offset` is a multiple of 4. Missing devices read as all ones.
     fn read(&mut self, address: Address, offset: u8) -> u32;
+
+    fn write(&mut self, address: Address, offset: u8, value: u32);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +102,106 @@ impl Device {
     }
 }
 
+/// Capabilities in the PCI standard.
+pub const MSI: u8 = 0x05;
+pub const VENDOR: u8 = 0x09;
+pub const MSI_X: u8 = 0x11;
+
+const COMMAND: u8 = 0x04;
+
+impl Device {
+    /// Returns the physical address of a block of device registers, or `None`
+    /// if that slot is empty or for I/O ports.
+    pub fn memory<C: ConfigSpace>(&self, config: &mut C, slot: u8) -> Option<u64> {
+        if slot > 5 {
+            return None;
+        }
+        let low = config.read(self.address, 0x10 + slot * 4);
+        let is_port = low & 1 != 0;
+        let high = match low >> 1 & 0b11 {
+            0b10 if slot < 5 => config.read(self.address, 0x14 + slot * 4),
+            _ => 0,
+        };
+        let address = u64::from(high) << 32 | u64::from(low & !0xf);
+        (!is_port && address != 0).then_some(address)
+    }
+
+    /// Lets the device answer on its registers and use memory by itself, and
+    /// turns its old interrupt line off.
+    pub fn enable<C: ConfigSpace>(&self, config: &mut C) {
+        const MEMORY: u32 = 1 << 1;
+        const BUS_MASTER: u32 = 1 << 2;
+        const LINE_OFF: u32 = 1 << 10;
+        // The upper half holds status bits that writing ones would clear.
+        let command = config.read(self.address, COMMAND) & 0xffff;
+        config.write(self.address, COMMAND, command | MEMORY | BUS_MASTER | LINE_OFF);
+    }
+
+    /// Calls `visit` with the kind and offset of each capability until it
+    /// returns something.
+    pub fn find_capability<C: ConfigSpace, R>(
+        &self,
+        config: &mut C,
+        mut visit: impl FnMut(&mut C, u8, u8) -> Option<R>,
+    ) -> Option<R> {
+        const HAS_LIST: u32 = 1 << 20;
+        if config.read(self.address, COMMAND) & HAS_LIST == 0 {
+            return None;
+        }
+        let mut offset = config.read(self.address, 0x34) as u8 & !3;
+        // There is room for 48 capabilities. More means a loop.
+        for _ in 0..48 {
+            if offset < 0x40 {
+                break;
+            }
+            let [kind, next, ..] = config.read(self.address, offset).to_le_bytes();
+            if let Some(result) = visit(config, kind, offset) {
+                return Some(result);
+            }
+            offset = next & !3;
+        }
+        None
+    }
+
+    /// Makes the device send its interrupts as messages: `value` written to
+    /// `address`. Returns whether it can.
+    pub fn enable_msi<C: ConfigSpace>(&self, config: &mut C, address: u64, value: u16) -> bool {
+        self.find_capability(config, |config, kind, offset| {
+            if kind != MSI {
+                return None;
+            }
+            let control = config.read(self.address, offset);
+            let is_wide = control & 1 << 23 != 0;
+            config.write(self.address, offset + 4, address as u32);
+            if is_wide {
+                config.write(self.address, offset + 8, (address >> 32) as u32);
+                config.write(self.address, offset + 12, value.into());
+            } else {
+                config.write(self.address, offset + 8, value.into());
+            }
+            // One message only, and on.
+            config.write(self.address, offset, control & !(0b111 << 20) | 1 << 16);
+            Some(())
+        })
+        .is_some()
+    }
+
+    /// Turns on MSI-X. Returns the slot and offset of its table, whose entries
+    /// the caller has to fill in.
+    pub fn enable_msi_x<C: ConfigSpace>(&self, config: &mut C) -> Option<(u8, u32)> {
+        self.find_capability(config, |config, kind, offset| {
+            if kind != MSI_X {
+                return None;
+            }
+            let control = config.read(self.address, offset);
+            let table = config.read(self.address, offset + 4);
+            // On, and not masked as a whole.
+            config.write(self.address, offset, control & !(1 << 30) | 1 << 31);
+            Some((table as u8 & 0b111, table & !0b111))
+        })
+    }
+}
+
 /// Calls `found` for every device, following bridges to the buses behind them.
 ///
 /// Only looks at buses that exist, because each read is slow, above all in a
@@ -172,6 +274,9 @@ mod tests {
         fn read(&mut self, a: Address, offset: u8) -> u32 {
             *self.0.get(&(a.bus, a.device, a.function, offset)).unwrap_or(&u32::MAX)
         }
+        fn write(&mut self, a: Address, offset: u8, value: u32) {
+            self.0.insert((a.bus, a.device, a.function, offset), value);
+        }
     }
 
     impl Machine {
@@ -209,6 +314,33 @@ mod tests {
                 "07:01.0 PCI bridge",
             ]
         );
+    }
+
+    #[test]
+    fn registers_and_messages() {
+        let mut machine = Machine::default();
+        machine.add((0, 0, 0), 0x1237_8086, 0x060000, false, 0);
+        machine.add((0, 3, 0), 0x2829_8086, 0x010601, false, 0);
+        let mut device = None;
+        scan(&mut machine, |d| device = Some(d));
+        let device = device.unwrap();
+        let at = device.address;
+        machine.write(at, 0x04, 1 << 20);
+        machine.write(at, 0x10, 0xe000 | 1);
+        machine.write(at, 0x14, 0xfebf_0004);
+        machine.write(at, 0x18, 0x1);
+        machine.write(at, 0x34, 0x40);
+        machine.write(at, 0x40, 0x0000_5001);
+        machine.write(at, 0x50, 0x0080_4005);
+        assert_eq!(device.memory(&mut machine, 0), None);
+        assert_eq!(device.memory(&mut machine, 1), Some(0x1_febf_0000));
+        // The list leads back to its start, which must not matter.
+        assert_eq!(device.enable_msi_x(&mut machine), None);
+        assert!(device.enable_msi(&mut machine, 0xfee0_1000, 0x40));
+        assert_eq!(machine.read(at, 0x50), 0x0081_4005);
+        assert_eq!(machine.read(at, 0x5c), 0x40);
+        device.enable(&mut machine);
+        assert_eq!(machine.read(at, 0x04), 0x406);
     }
 
     #[test]

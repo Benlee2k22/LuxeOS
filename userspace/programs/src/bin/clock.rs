@@ -6,7 +6,7 @@ use luxe_sdk::{print, sleep, time};
 
 luxe_sdk::program!(main);
 
-fn main(_: u64) {
+fn main() {
     loop {
         let seconds = time() / 1_000_000;
         print!("Up for {} min {:02} s", seconds / 60, seconds % 60);

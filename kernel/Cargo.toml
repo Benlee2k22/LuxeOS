@@ -29,7 +29,9 @@ input-test = []
 [dependencies]
 luxe-abi.workspace = true
 luxe-acpi.workspace = true
+luxe-block.workspace = true
 luxe-boot-protocol.workspace = true
+luxe-fat32.workspace = true
 luxe-graphics.workspace = true
 luxe-keyboard.workspace = true
 luxe-memory.workspace = true

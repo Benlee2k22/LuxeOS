@@ -3,7 +3,7 @@
 ## Start-up
 
 1. The UEFI firmware runs `EFI/BOOT/BOOTX64.EFI`, our bootloader.
-2. The bootloader reads `LUXE/KERNEL.ELF`, checks it and copies each section to
+2. The bootloader reads `luxe/kernel.elf`, checks it and copies each section to
    memory.
 3. It builds new page tables, picks the screen mode, finds the ACPI tables and
    ends UEFI Boot Services.
@@ -14,8 +14,8 @@
 6. It takes over free memory, starts the heap, the interrupt controllers, the
    timer and the keyboard, and looks for PCI devices. Each step shows on the
    screen when it has finished.
-7. It starts its first threads and the other processors, then runs programs that
-   test multitasking and isolation.
+7. It starts its first threads, the disk drivers and the other processors, then
+   runs programs from the disk that test multitasking, files and isolation.
 8. It shows the list of programs, takes commands and sleeps in between.
 
 ## Crates
@@ -28,7 +28,9 @@
 | `architecture/acpi/` | `luxe-acpi` | ACPI table reader, no unsafe code |
 | `memory/` | `luxe-memory` | Page allocator and heap |
 | `drivers/keyboard/` | `luxe-keyboard` | Scan codes to keys, no unsafe code |
-| `drivers/pci/` | `luxe-pci` | PCI device search, no unsafe code |
+| `drivers/pci/` | `luxe-pci` | PCI device search and settings, no unsafe code |
+| `filesystem/block/` | `luxe-block` | Disk interface, cache and partitions, no unsafe code |
+| `filesystem/fat32/` | `luxe-fat32` | FAT32, no unsafe code |
 | `scheduler/` | `luxe-scheduler` | Decides which thread runs next, no unsafe code |
 | `sdk/abi/` | `luxe-abi` | Numbers and rules of the system calls |
 | `sdk/` | `luxe-sdk` | What programs are written with |
@@ -97,10 +99,35 @@ start-up and panics if one is.
   data through its own map after checking that the program owns the address.
 - Breaking a rule ends the program, not the system. Its memory goes back, which
   the start-up checks verify to the byte.
-- For now the bootloader loads all programs in one archive. From Phase 4 on they
-  are files.
+- Programs are files in `/system/programs`.
+
+## Storage
+
+From bottom to top:
+
+1. **Drivers** (`kernel/src/drivers`) for SATA, virtio and NVMe. A thread that
+   waits for a disk sleeps until the disk sends an interrupt. It also looks once
+   per millisecond, so a lost interrupt costs time but nothing else.
+2. **Cache.** Recently used parts of a disk stay in memory. Writes go to the disk
+   at once.
+3. **Partitions.** The kernel only ever writes to the partition type made for
+   Luxe OS. It never changes disks of other systems.
+4. **FAT32.** Changes happen in an order that keeps the disk usable if the power
+   fails in between: contents first, then the folder entry that leads to them.
+5. **Files** (`kernel/src/files.rs`). `/` is the data partition. `/system` is the
+   part of the boot partition that belongs to Luxe OS, and it is read-only.
+6. **System calls.** Programs hold handles. The kernel closes them when the
+   program ends, in whatever way.
+
+The filesystem and the cache know nothing about the kernel. The build tool uses
+the same code to create disk images, and unit tests run it against a simple model
+and `fsck.fat`.
 
 ## Main decisions
+
+**FAT32 comes first.** UEFI needs it anyway, and other systems can read the
+files. A filesystem with permissions can be added next to it, because the layers
+above only know files and folders.
 
 **The kernel does not know UEFI.** The bootloader turns everything into
 `BootInfo`. A bootloader for ARM64 can fill in the same structure.

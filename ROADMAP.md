@@ -6,9 +6,9 @@ A phase is done when its features work in a real boot and the tests pass.
 |---|---|---|
 | 1 | Bootable foundation | Done |
 | 2 | Kernel and memory | Done |
-| 3 | Multitasking | Done, waiting for review |
-| 4 | Storage | Next |
-| 5 | Command line | Planned |
+| 3 | Multitasking | Done |
+| 4 | Storage | Done, waiting for review |
+| 5 | Command line | Next |
 | 6 | Graphics engine | Planned |
 | 7 | Desktop environment | Planned |
 | 8 | Native applications | Planned |
@@ -58,10 +58,22 @@ A phase is done when its features work in a real boot and the tests pass.
 
 ## Phase 4: storage
 
-1. A common interface for block devices
-2. Drivers for AHCI (SATA, used by VirtualBox), virtio and NVMe disks
-3. A virtual filesystem
-4. FAT32, reading and writing
-5. System calls for files, and programs loaded from files
+- [x] A common interface for disks, with a cache
+- [x] Drivers for SATA (AHCI, used by VirtualBox), virtio and NVMe disks
+- [x] GPT partitions
+- [x] FAT32, reading and writing, with long names
+- [x] Virtual filesystem with `/` for files and `/system`, which is read-only
+- [x] System calls for files and folders, with handles that close by themselves
+- [x] Programs are loaded from files
+- [x] Files stay after a restart and after a sudden power cut
+- [x] Dates from the computer's clock
+
+## Phase 5: command line
+
+1. A terminal with scrolling output instead of one line per program
+2. A shell with history, a current folder and editing of the line
+3. Input for programs, and output that can go to files and other programs
+4. Commands for files, processes and system information
+5. Restart and shut down
 
 Later phases follow the project brief and get a detailed list when they start.

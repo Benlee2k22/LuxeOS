@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use crate::qemu::{self, Machine};
 use crate::qmp::Qmp;
-use crate::{Result, bootloader_path, build_image, image, output};
+use crate::sparse::SparseDisk;
+use crate::{Result, build_image, contents, image, output};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 const KERNEL_START: u64 = 0xffff_ffff_8000_0000;
@@ -43,7 +44,8 @@ pub fn run() -> Result<()> {
     let disk = build_image(&[])?;
     let machines = [
         ("boot", Machine::default()),
-        // Little memory, one processor, old chipset and IDE disk.
+        // Little memory, one processor, and an old chipset with a SATA
+        // controller, like VirtualBox.
         (
             "boot-small",
             Machine {
@@ -79,6 +81,7 @@ pub fn run() -> Result<()> {
     }
 
     check_input()?;
+    check_persistence()?;
 
     // Each kind of fatal error must end in a report with the right reason.
     for (feature, reason) in [
@@ -98,8 +101,8 @@ pub fn run() -> Result<()> {
 
     // A damaged kernel must give a clear message, not a crash.
     let damaged = output()?.join("damaged-kernel.img");
-    let bootloader = std::fs::read(bootloader_path())?;
-    image::create(&damaged, &bootloader, b"not a kernel", b"")?;
+    let contents = image::Contents { kernel: b"not a kernel".into(), ..contents()? };
+    image::save(&image::create(&contents)?, &damaged)?;
     boot(
         "damaged-kernel",
         &Machine::default(),
@@ -116,10 +119,15 @@ fn check_boot(machine: &Machine, report: &Report) -> Result<()> {
     let expect = |text: &str| {
         if report.log.contains(text) { Ok(()) } else { Err(format!("'{text}' is missing")) }
     };
-    expect("BOOT COMPLETE: 14 of 14 steps passed")?;
+    expect("BOOT COMPLETE: 15 of 15 steps passed")?;
     expect(&format!("Cores: {0} of {0} running", machine.cpus))?;
     let (width, height) = machine.size;
-    expect(&format!("Display: {width} × {height}"))?;
+    expect(&format!("display: {width} × {height}"))?;
+
+    // Without interrupts the drivers still work, only slowly.
+    if report.log.contains("disk: 0 interrupts") {
+        return Err("the disk sends no interrupts".into());
+    }
 
     // The firmware keeps a little memory to itself and does not report it.
     let total: u64 = report
@@ -154,6 +162,8 @@ fn type_text(qmp: &mut Qmp, text: &str) -> Result<()> {
         let keys = match c {
             ' ' => "spc".into(),
             '|' => "ret".into(),
+            '/' => "slash".into(),
+            '.' => "dot".into(),
             '£' => "shift-3".into(),
             '<' => "backspace".into(),
             c if c.is_ascii_uppercase() => format!("shift-{}", c.to_ascii_lowercase()),
@@ -222,6 +232,74 @@ fn check_input() -> Result<()> {
     println!("passed: input");
     for line in report.log.lines().filter(|line| line.contains("primes in")).chain([line]) {
         println!("        {}", line.trim_start_matches("[info] "));
+    }
+    Ok(())
+}
+
+/// Saves files, turns the machine off without warning, starts it again from the
+/// same disk and looks for them. Also inspects the disk from the outside.
+fn check_persistence() -> Result<()> {
+    let image = output()?.join("persistence.img");
+    std::fs::copy(build_image(&["input-test"])?, &image)?;
+    let machine = Machine { keep_changes: true, ..Default::default() };
+
+    let actions: Actions = |qmp, log| {
+        for (command, answer) in [
+            ("folder Notes|", "output of folder: Created Notes"),
+            ("write Notes/First.txt Hello World|", "output of write: Saved Notes/First.txt, 11"),
+            ("write second.txt short lived|", "output of write: Saved second.txt"),
+            ("rename second.txt Notes/moved.txt|", "output of rename: Now called Notes/moved.txt"),
+            ("write third.txt gone|", "output of write: Saved third.txt"),
+            ("delete third.txt|", "output of delete: Deleted third.txt"),
+            ("write /system/kernel.elf x|", "Cannot write /system/kernel.elf: it cannot be"),
+        ] {
+            type_text(qmp, command)?;
+            wait_for_text(log, answer)?;
+        }
+        Ok(())
+    };
+    let first = boot("persistence-1", &machine, &image, READY, actions)?;
+    let actions: Actions = |qmp, log| {
+        type_text(qmp, "show notes/first.txt|")?;
+        wait_for_text(log, "output of show: Hello World")?;
+        type_text(qmp, "list notes|")?;
+        wait_for_text(log, "output of list: 2: First.txt, moved.txt")?;
+        type_text(qmp, "list|")?;
+        wait_for_text(log, "output of list: 4: ")
+    };
+    let second = boot("persistence-2", &machine, &image, READY, actions)?;
+    for (report, starts) in [(&first, 1), (&second, 2)] {
+        if !report.log.contains(&format!("detail: Starts: {starts} from this disk")) {
+            return Err(format!("persistence: start {starts} was not counted").into());
+        }
+    }
+
+    let mut disk = SparseDisk::read_raw(&image)?;
+    if image::read_file(&mut disk, "Notes/First.txt")? != b"Hello World" {
+        return Err("persistence: the file has other contents outside of Luxe OS".into());
+    }
+    check_filesystems(&image)?;
+    println!("passed: persistence");
+    Ok(())
+}
+
+/// Lets an independent program look for mistakes, where it is installed.
+fn check_filesystems(image: &Path) -> Result<()> {
+    for entry in image::partitions(&mut SparseDisk::read_raw(image)?)? {
+        let part = image.with_extension("part");
+        let mut disk = SparseDisk::read_raw(image)?;
+        std::fs::write(&part, image::partition_contents(&mut disk, &entry)?)?;
+        let output = std::process::Command::new("fsck.fat").arg("-n").arg(&part).output();
+        let _ = std::fs::remove_file(&part);
+        match output {
+            Ok(output) => {
+                let text = String::from_utf8_lossy(&output.stdout).into_owned();
+                if !output.status.success() || text.lines().count() != 2 {
+                    return Err(format!("{}: {text}", entry.name).into());
+                }
+            }
+            Err(_) => println!("        fsck.fat is not installed, so one check is left out"),
+        }
     }
     Ok(())
 }

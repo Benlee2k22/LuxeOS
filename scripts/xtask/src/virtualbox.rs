@@ -5,21 +5,40 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::{Result, output};
+use crate::sparse::{BLOCK, SparseDisk};
+use crate::{Result, image, output};
 
-const BLOCK: usize = 1024 * 1024;
+const TITLE: &[u8] = b"<<< Oracle VM VirtualBox Disk Image >>>\n";
+const SIGNATURE: u32 = 0xbeda_107f;
 const ZERO_BLOCK: u32 = 0xffff_fffe;
 const DISK_ID: &str = "4c555845-4f53-4000-8000-000000000001";
 const MACHINE_ID: &str = "4c555845-4f53-4000-8000-000000000002";
 
 /// Writes `luxe-os.vdi`, and `luxe-os.vbox` unless it exists already, because
 /// VirtualBox keeps the user's settings in that file.
-pub fn create(image: &Path) -> Result<PathBuf> {
+///
+/// If there is an older disk, the files the user saved on it move to the new one.
+pub fn create(mut image: SparseDisk) -> Result<PathBuf> {
     let folder = output()?.join("virtualbox");
     std::fs::create_dir_all(&folder)?;
     let disk = folder.join("luxe-os.vdi");
-    std::fs::write(&disk, vdi(&std::fs::read(image)?)).map_err(|e| {
-        format!("cannot write {}: {e}. Turn the virtual machine off first", disk.display())
+    if disk.exists() {
+        let problem = |e| {
+            format!(
+                "cannot keep the files on {}: {e}. Move the disk away to start with a new one",
+                disk.display()
+            )
+        };
+        let mut old = read_vdi(&std::fs::read(&disk)?).map_err(problem)?;
+        if image::keep_files(&mut image, &mut old).map_err(problem)? {
+            println!("Kept the files on the old disk");
+        }
+    }
+    // Write next to the old disk first, so that a failure cannot destroy it.
+    let new = folder.join("luxe-os.new");
+    std::fs::write(&new, vdi(&image))?;
+    std::fs::rename(&new, &disk).map_err(|e| {
+        format!("cannot replace {}: {e}. Turn the virtual machine off first", disk.display())
     })?;
     let machine = folder.join("luxe-os.vbox");
     if !machine.exists() {
@@ -30,28 +49,53 @@ pub fn create(image: &Path) -> Result<PathBuf> {
     Ok(disk)
 }
 
-/// Converts a raw disk to VirtualBox's own format. Empty blocks take no space.
-fn vdi(raw: &[u8]) -> Vec<u8> {
-    let count = raw.len().div_ceil(BLOCK);
+/// Reads a disk in VirtualBox's own format.
+fn read_vdi(file: &[u8]) -> Result<SparseDisk> {
+    let word = |at: usize| -> Result<usize> {
+        let bytes = file.get(at..at + 4).ok_or("the file is incomplete")?;
+        Ok(u32::from_le_bytes(bytes.try_into()?) as usize)
+    };
+    if word(0x40)? != SIGNATURE as usize || word(0x44)? >> 16 != 1 {
+        return Err("this is not a VirtualBox disk".into());
+    }
+    let (map_at, data_at, count) = (word(0x154)?, word(0x158)?, word(0x180)?);
+    if word(0x178)? != BLOCK || word(0x17c)? != 0 {
+        return Err("the disk has an unusual layout".into());
+    }
+    let mut disk = SparseDisk::new((count * BLOCK) as u64);
+    for number in 0..count {
+        let place = word(map_at + number * 4)?;
+        // The two highest values mark blocks without contents.
+        if place < ZERO_BLOCK as usize {
+            let start = data_at + place * BLOCK;
+            let block = file.get(start..start + BLOCK).ok_or("the file is incomplete")?;
+            disk.blocks.insert(number as u64, block.to_vec());
+        }
+    }
+    Ok(disk)
+}
+
+/// Converts a disk to VirtualBox's own format. Empty blocks take no space.
+fn vdi(disk: &SparseDisk) -> Vec<u8> {
+    let count = disk.bytes() as usize / BLOCK;
     let mut map = Vec::new();
-    let mut data = Vec::new();
-    for block in raw.chunks(BLOCK) {
-        if block.iter().all(|&byte| byte == 0) {
-            map.extend(ZERO_BLOCK.to_le_bytes());
-        } else {
-            map.extend(((data.len() / BLOCK) as u32).to_le_bytes());
-            data.extend(block);
-            data.resize(data.len().next_multiple_of(BLOCK), 0);
+    let mut data: Vec<u8> = Vec::new();
+    for number in 0..count {
+        match disk.blocks.get(&(number as u64)) {
+            Some(block) => {
+                map.extend(((data.len() / BLOCK) as u32).to_le_bytes());
+                data.extend(block);
+            }
+            None => map.extend(ZERO_BLOCK.to_le_bytes()),
         }
     }
 
     let map_at = 512;
     let data_at = (map_at + map.len()).next_multiple_of(BLOCK);
     let mut file = vec![0; data_at];
-    let title = b"<<< Oracle VM VirtualBox Disk Image >>>\n";
-    file[..title.len()].copy_from_slice(title);
+    file[..TITLE.len()].copy_from_slice(TITLE);
     for (at, value) in [
-        (0x40, 0xbeda_107f), // Signature.
+        (0x40, SIGNATURE),
         (0x44, 0x0001_0001), // Format version 1.1.
         (0x48, 0x190),       // Header size.
         (0x4c, 1),           // Grows on demand.
@@ -65,7 +109,7 @@ fn vdi(raw: &[u8]) -> Vec<u8> {
     ] {
         file[at..at + 4].copy_from_slice(&value.to_le_bytes());
     }
-    file[0x170..0x178].copy_from_slice(&(raw.len() as u64).to_le_bytes());
+    file[0x170..0x178].copy_from_slice(&disk.bytes().to_le_bytes());
     file[0x188..0x198].copy_from_slice(&uuid_bytes(DISK_ID));
     // Changes on every write in VirtualBox. It only has to be set.
     file[0x198..0x1a8].copy_from_slice(&uuid_bytes(DISK_ID));
@@ -151,20 +195,29 @@ mod tests {
 
     #[test]
     fn empty_blocks_are_left_out() {
-        let mut raw = vec![0; 3 * BLOCK];
-        raw[2 * BLOCK + 5] = 7;
-        let file = vdi(&raw);
+        let mut disk = SparseDisk::new(3 * BLOCK as u64);
+        let mut block = vec![0; BLOCK];
+        block[5] = 7;
+        disk.blocks.insert(2, block);
+        let file = vdi(&disk);
         assert_eq!(file.len(), 2 * BLOCK);
         assert_eq!(file[BLOCK + 5], 7);
         let map = &file[512..524];
         assert_eq!(map[..4], ZERO_BLOCK.to_le_bytes());
         assert_eq!(map[8..], [0; 4]);
+
+        let back = read_vdi(&file).unwrap();
+        assert_eq!((back.bytes(), &back.blocks), (disk.bytes(), &disk.blocks));
+        assert!(read_vdi(&file[..file.len() - 1]).is_err());
+        assert!(read_vdi(b"something else").is_err());
     }
 
     /// The checks VirtualBox makes when it opens a disk. QEMU makes fewer.
     #[test]
     fn header_passes_the_checks_of_virtualbox() {
-        let file = vdi(&vec![1; 2 * BLOCK]);
+        let mut disk = SparseDisk::new(2 * BLOCK as u64);
+        disk.blocks = [(0, vec![1; BLOCK]), (1, vec![1; BLOCK])].into();
+        let file = vdi(&disk);
         let at = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
         let header_end = 0x48 + at(0x48);
         assert_eq!(header_end, 0x1d8);

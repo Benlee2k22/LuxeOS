@@ -16,11 +16,17 @@
 | 10 | Blocks above one page can use 1 GB of kernel addresses at most. | Phase 14, if it ever matters |
 | 11 | All cores share one queue of threads and one lock. That is fine for some 16 cores, but not for very many. | Phase 14 |
 | 12 | Freeing kernel stacks and program memory interrupts all cores. With more virtual cores than real ones, this gets slow. | Phase 14 |
+| 13 | A power cut while files change can leave some disk space marked as used. No file is harmed. There is no repair tool yet that frees it. | Phase 8, disk utility |
+| 14 | Only SATA, virtio and NVMe disks with sectors of 512 bytes work. No IDE, USB or CD drives. | Phase 11 |
+| 15 | Each disk handles one request at a time. | Phase 14 |
+| 16 | FAT32 has no permissions, so every program can change every file outside `/system`. Files are limited to 4 GB. | Own filesystem or permissions, to be decided with Phase 10 |
+| 17 | Dates use the computer's clock as it is, without time zones. | Phase 8, settings |
 
 ## Fixed
 
 | Problem | Cause | Fix |
 |---|---|---|
+| Writing 300 KB took 34 ms in QEMU | The table of used space was written four times per 4 KB | The table is changed in memory and written once per sector: 3 to 7 ms |
 | About 1 in 5 starts failed with 8 or more cores (found by booting 100 times) | A core counted as running before it had joined the scheduler | It counts afterwards |
 | Rare reset while a core started | It waited for a lock before its own data was set up | It takes no lock until then |
 | Crash report stopped in the middle | Another core was stopped while it held the lock of the log | The report waits until the others have stopped |

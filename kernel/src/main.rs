@@ -6,8 +6,11 @@ extern crate alloc;
 
 mod arch;
 mod display;
+mod drivers;
+mod files;
 mod log;
 mod memory;
+mod mutex;
 mod panic;
 mod process;
 mod sched;
@@ -20,17 +23,18 @@ mod text;
 mod timer;
 
 use alloc::boxed::Box;
+use alloc::format;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use luxe_abi::Error;
 use luxe_acpi::InterruptModel;
-use luxe_boot_protocol::archive::Archive;
 use luxe_boot_protocol::{BOOT_MAGIC, BootInfo, MemorySummary, PROTOCOL_VERSION};
 use luxe_pci::{Category, Device};
 
 use arch::percpu::PerCpu;
 use arch::{apic, clock, cpu, gdt, interrupts, paging, pci, percpu, ps2, smp, syscall};
-use process::{Ending, Process};
+use process::{Ending, Process, StartError};
 use sched::Priority;
 use session::Session;
 use start_screen::{Detail, StartScreen, Step};
@@ -84,9 +88,9 @@ unsafe extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
     }
     match screen_size {
         Some((width, height)) => {
-            screen.done(Step::Display, &line!("{width} × {height}, 32-bit colour"));
+            kinfo!("display: {width} × {height}, 32-bit colour");
         }
-        None => screen.failed(Step::Display, "No usable framebuffer"),
+        None => kwarn!("display: no usable framebuffer"),
     }
 
     let memory = start_memory(info, &mut screen);
@@ -125,17 +129,12 @@ fn finish_start(
     memory: Memory,
 ) {
     start_keyboard(&model, &mut screen);
-    find_devices(&mut screen);
+    let devices = find_devices(&mut screen);
+    start_files(&devices, &mut screen);
     start_processors(info, &model, &mut screen);
 
-    // SAFETY: the archive comes from the bootloader, lies in the direct map and
-    // is never written again.
-    let programs = unsafe {
-        core::slice::from_raw_parts(info.programs as *const u8, info.programs_size as usize)
-    };
-    let programs = Archive::parse(programs);
-    check_programs(programs.as_ref(), &mut screen);
-    check_isolation(programs.as_ref(), &mut screen);
+    check_programs(&mut screen);
+    check_isolation(&mut screen);
 
     let ready = timer::now();
     kinfo!("timing: kernel {ready} us");
@@ -158,13 +157,8 @@ fn finish_start(
         kinfo!("{}", use_up_stack(0));
     }
 
-    let Some(programs) = programs else {
-        kwarn!("no programs, so there is nothing more to do");
-        return;
-    };
     kinfo!("waiting for events");
-    let session =
-        Session { screen, programs, reserved: memory.reserved, free_at_start: memory.free };
+    let session = Session { screen, reserved: memory.reserved, free_at_start: memory.free };
     session.run();
 }
 
@@ -181,9 +175,9 @@ fn start_processors(info: &BootInfo, model: &InterruptModel, screen: &mut StartS
     screen.detail(Detail::Cores, &line!("{running} of {found} in use"));
 }
 
-/// Waits for a program to end, for two seconds at most.
+/// Waits for a program to end, for ten seconds at most.
 fn wait_for(process: &Process) -> Option<Ending> {
-    let limit = timer::now() + 2_000_000;
+    let limit = timer::now() + 10_000_000;
     loop {
         if let Some(ending) = process.ending() {
             return Some(ending);
@@ -196,36 +190,44 @@ fn wait_for(process: &Process) -> Option<Ending> {
     }
 }
 
+/// Reads a program from the disk and starts it.
+pub fn start_program(name: &str, arguments: &str) -> Result<Arc<Process>, StartError> {
+    /// Larger files do not fit into the memory of a program.
+    const LARGEST: u64 = luxe_abi::MEMORY_LIMIT;
+    if !luxe_fat32::is_valid_name(name) {
+        return Err(StartError::File(Error::NotFound));
+    }
+    let file = files::read(&format!("/system/programs/{name}"), LARGEST);
+    Process::start(name, &file.map_err(StartError::File)?, arguments)
+}
+
 /// Runs several copies of a program that tests the kernel from its side.
-fn check_programs(programs: Option<&Archive>, screen: &mut StartScreen) {
+fn check_programs(screen: &mut StartScreen) {
     const COPIES: u64 = 4;
-    let Some(file) = programs.and_then(|p| p.find("check")) else {
-        return screen.failed(Step::Programs, "Not found on the disk");
-    };
     let copies: Vec<_> =
-        (1..=COPIES).filter_map(|value| Process::start("check", file, value).ok()).collect();
+        (1..=COPIES).filter_map(|value| start_program("check", &format!("{value}")).ok()).collect();
     let good = copies.iter().filter(|p| wait_for(p) == Some(Ending::Finished(0))).count();
-    if good as u64 == COPIES {
+    // Each copy leaves an open file behind. It must be closed by now.
+    let leftovers = files::clear_temporary();
+    if good as u64 == COPIES && leftovers.is_ok() {
         screen.done(Step::Programs, &line!("{good} copies ran side by side"));
     } else {
         for process in copies {
             kwarn!("check: {:?}, {}", process.ending(), process.output());
         }
+        kwarn!("temporary files: {leftovers:?}");
         screen.failed(Step::Programs, &line!("Only {good} of {COPIES} copies passed"));
     }
 }
 
 /// Runs a program that breaks one rule after another. Each time the kernel must
 /// end it, and all memory must come back.
-fn check_isolation(programs: Option<&Archive>, screen: &mut StartScreen) {
+fn check_isolation(screen: &mut StartScreen) {
     const RULES: u64 = 13;
-    let Some(file) = programs.and_then(|p| p.find("crash")) else {
-        return screen.failed(Step::Isolation, "Not found on the disk");
-    };
     let mut stopped = 0;
     let mut free = 0;
     for rule in 0..RULES {
-        let Ok(process) = Process::start("crash", file, rule) else { break };
+        let Ok(process) = start_program("crash", &format!("{rule}")) else { break };
         match wait_for(&process) {
             Some(Ending::Fault(_)) => stopped += 1,
             other => kwarn!("crash {rule}: {other:?}, {}", process.output()),
@@ -383,7 +385,7 @@ fn start_keyboard(model: &InterruptModel, screen: &mut StartScreen) {
     }
 }
 
-fn find_devices(screen: &mut StartScreen) {
+fn find_devices(screen: &mut StartScreen) -> Vec<Device> {
     let mut devices: Vec<Device> = Vec::new();
     luxe_pci::scan(&mut pci::PciPorts, |device| devices.push(device));
     for d in &devices {
@@ -391,7 +393,8 @@ fn find_devices(screen: &mut StartScreen) {
         kinfo!("pci: {} {:04x}:{:04x} {}, {maker}", d.address, d.vendor, d.id, d.kind());
     }
     if devices.is_empty() {
-        return screen.failed(Step::Devices, "No PCI devices found");
+        screen.failed(Step::Devices, "No PCI devices found");
+        return devices;
     }
     screen.done(Step::Devices, &line!("{} found on PCI", devices.len()));
 
@@ -403,7 +406,39 @@ fn find_devices(screen: &mut StartScreen) {
         }
         None => screen.detail(Detail::Graphics, "Not found"),
     }
-    screen.detail(Detail::Storage, first(Category::Storage).map_or("Not found", Device::kind));
+    devices
+}
+
+/// Starts the disk drivers and makes the files on the disk available.
+fn start_files(devices: &[Device], screen: &mut StartScreen) {
+    let disks = drivers::find_disks(devices);
+    match disks.first() {
+        Some(disk) => {
+            let text = line!("{} disk, {}", disk.kind, Size(disk.device.sectors() * 512));
+            screen.done(Step::Disk, &text);
+            screen.detail(Detail::Storage, &text);
+        }
+        None => {
+            screen.failed(Step::Disk, "No supported disk found");
+            screen.detail(Detail::Storage, "Not found");
+        }
+    }
+    if let Err(problem) = files::start(disks) {
+        return screen.failed(Step::Files, problem);
+    }
+    match files::clear_temporary().and_then(|()| files::self_test()) {
+        Ok(true) => screen.done(Step::Files, "Written, read back and deleted"),
+        Ok(false) => screen.failed(Step::Files, "The disk returned something else"),
+        Err(e) => screen.failed(Step::Files, &line!("Not usable: {e}")),
+    }
+    if let Some(space) = files::space() {
+        let text = line!("{} of {} free", Size(space.free), Size(space.total));
+        screen.detail(Detail::Files, &text);
+    }
+    match files::count_start() {
+        Ok(number) => screen.detail(Detail::Starts, &line!("{number} from this disk")),
+        Err(e) => screen.detail(Detail::Starts, &line!("Not counted: {e}")),
+    }
 }
 
 fn describe_firmware(info: &BootInfo, screen: &mut StartScreen) {

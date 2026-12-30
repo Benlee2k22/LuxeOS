@@ -5,6 +5,7 @@ use std::process::Command;
 
 use crate::{Result, execute, output};
 
+#[derive(Clone)]
 pub struct Machine {
     pub memory_mb: u32,
     pub cpus: u32,
@@ -14,6 +15,8 @@ pub struct Machine {
     pub disk: &'static str,
     /// `q35` is a modern PC, `pc` an old one like VirtualBox imitates.
     pub chipset: &'static str,
+    /// Whether changes to the disk stay after the machine stops.
+    pub keep_changes: bool,
 }
 
 impl Default for Machine {
@@ -25,6 +28,7 @@ impl Default for Machine {
             accel: None,
             disk: "virtio-blk-pci",
             chipset: "q35",
+            keep_changes: false,
         }
     }
 }
@@ -132,10 +136,23 @@ pub fn command(machine: &Machine, image: &Path) -> Result<Command> {
         .arg(format!("if=pflash,format=raw,unit=0,readonly=on,file={}", escaped(&code)))
         .arg("-drive")
         .arg(format!("if=pflash,format=raw,unit=1,file={}", escaped(&own_vars)))
-        // Writes go to a temporary file that QEMU deletes, never to the image.
+        // Without keep_changes, writes go to a temporary file that QEMU deletes.
         .arg("-drive")
-        .arg(format!("if=none,id=boot,format=raw,snapshot=on,file={}", escaped(image)))
-        .args(["-device", &format!("{},drive=boot,bootindex=0", machine.disk)])
+        .arg(format!(
+            "if=none,id=boot,format={},snapshot={},file={}",
+            if image.extension().is_some_and(|e| e == "vdi") { "vdi" } else { "raw" },
+            if machine.keep_changes { "off" } else { "on" },
+            escaped(image)
+        ));
+    let mut disk = machine.disk.to_owned();
+    if machine.disk == "ide-hd" && machine.chipset == "pc" {
+        // The old chipset has no SATA controller of its own. VirtualBox adds
+        // the same one.
+        command.args(["-device", "ahci,id=sata"]);
+        disk += ",bus=sata.0";
+    }
+    command
+        .args(["-device", &format!("{disk},drive=boot,bootindex=0")])
         .args(["-vga", "none", "-device"])
         .arg(format!("VGA,vgamem_mb=64,edid=on,xres={width},yres={height}"))
         // Luxe OS has no network support yet, so the machine gets no network.
@@ -144,6 +161,7 @@ pub fn command(machine: &Machine, image: &Path) -> Result<Command> {
 }
 
 pub fn run_window(machine: &Machine, image: &Path) -> Result<()> {
+    let machine = Machine { keep_changes: true, ..machine.clone() };
     println!("Starting Luxe OS. Close the QEMU window to stop.");
-    execute(command(machine, image)?.args(["-serial", "stdio"]))
+    execute(command(&machine, image)?.args(["-serial", "stdio"]))
 }

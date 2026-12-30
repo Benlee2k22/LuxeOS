@@ -6,6 +6,8 @@ members = [
     "bootloader/protocol",
     "drivers/keyboard",
     "drivers/pci",
+    "filesystem/block",
+    "filesystem/fat32",
     "graphics",
     "kernel",
     "memory",
@@ -20,7 +22,7 @@ members = [
 default-members = ["scripts/xtask"]
 
 [workspace.package]
-version = "0.0.3"
+version = "0.0.4"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-only"
@@ -30,7 +32,9 @@ publish = false
 [workspace.dependencies]
 luxe-abi = { path = "sdk/abi" }
 luxe-acpi = { path = "architecture/acpi" }
+luxe-block = { path = "filesystem/block" }
 luxe-boot-protocol = { path = "bootloader/protocol" }
+luxe-fat32 = { path = "filesystem/fat32" }
 luxe-graphics = { path = "graphics" }
 luxe-keyboard = { path = "drivers/keyboard" }
 luxe-memory = { path = "memory" }

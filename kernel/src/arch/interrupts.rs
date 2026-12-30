@@ -8,7 +8,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use super::gdt::{FAULT_STACK, KERNEL_CODE, TablePointer};
 use super::{apic, ps2, tlb};
 use crate::text::Line;
-use crate::{kinfo, line, panic, process, sched, timer};
+use crate::{drivers, kinfo, line, panic, process, sched, timer};
 
 /// The first 32 vectors belong to the processor. The rest are ours.
 pub const TIMER: u8 = 0x30;
@@ -17,9 +17,14 @@ pub const KEYBOARD: u8 = 0x31;
 pub const RESCHEDULE: u8 = 0x32;
 /// From another processor: forget old address translations.
 pub const FLUSH: u8 = 0x33;
+/// Messages from storage devices.
+pub const DEVICE_FIRST: u8 = 0x40;
+pub const DEVICE_COUNT: u8 = 16;
 pub const APIC_ERROR: u8 = 0xfe;
 /// The low four bits must be set on old processors.
 pub const SPURIOUS: u8 = 0xff;
+
+const DEVICE_END: u8 = DEVICE_FIRST + DEVICE_COUNT;
 
 const BREAKPOINT: u64 = 3;
 const NON_MASKABLE: u64 = 2;
@@ -194,6 +199,13 @@ pub fn disable() -> bool {
     flags & (1 << 9) != 0
 }
 
+pub fn are_enabled() -> bool {
+    let flags: u64;
+    // SAFETY: reading the flags has no side effects.
+    unsafe { asm!("pushfq", "pop {}", out(reg) flags) };
+    flags & (1 << 9) != 0
+}
+
 pub fn enable() {
     // SAFETY: `init` installed a handler for every vector.
     unsafe { asm!("sti") };
@@ -226,6 +238,10 @@ extern "sysv64" fn dispatch(frame: &Frame) {
                 KEYBOARD => ps2::on_interrupt(),
                 RESCHEDULE => reschedule = true,
                 FLUSH => tlb::poll(),
+                vector @ DEVICE_FIRST..DEVICE_END => {
+                    drivers::on_interrupt(usize::from(vector - DEVICE_FIRST));
+                    reschedule = true;
+                }
                 APIC_ERROR => kinfo!("local APIC error {:#x}", apic::error_status()),
                 // Spurious interrupts must not be acknowledged.
                 SPURIOUS => return,

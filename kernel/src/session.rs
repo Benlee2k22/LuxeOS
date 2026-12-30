@@ -6,15 +6,15 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use luxe_boot_protocol::archive::Archive;
+use luxe_abi::Error;
 use luxe_keyboard::{Decoder, Key};
 
 use crate::arch::{percpu, ps2};
-use crate::process::{Ending, Process};
+use crate::process::{Ending, Process, StartError};
 use crate::sched::{self, Thread};
 use crate::start_screen::{Detail, Mark, PROGRAM_ROWS, StartScreen};
 use crate::sync::SpinLock;
-use crate::{Size, line, memory, timer};
+use crate::{Size, files, line, memory, start_program, timer};
 
 const SECOND: u64 = 1_000_000;
 /// More than fits on the widest screen.
@@ -35,7 +35,6 @@ pub fn notify() {
 
 pub struct Session {
     pub screen: StartScreen,
-    pub programs: Archive<'static>,
     /// Memory the kernel had before its allocator started.
     pub reserved: u64,
     /// What the allocator began with.
@@ -55,7 +54,7 @@ impl Session {
         let mut input = String::new();
         let mut entries: Vec<Entry> = Vec::new();
         self.screen.show_programs();
-        self.start(&mut entries, "clock", 0);
+        self.start(&mut entries, "clock", "");
         self.screen.input(&input, "");
 
         let mut last = (timer::now(), sched::usage());
@@ -98,10 +97,7 @@ impl Session {
         }
     }
 
-    fn start(&mut self, entries: &mut Vec<Entry>, name: &str, value: u64) -> String {
-        let Some(file) = self.programs.find(name) else {
-            return format!("There is no program called \"{name}\".");
-        };
+    fn start(&mut self, entries: &mut Vec<Entry>, name: &str, arguments: &str) -> String {
         // Make room: first drop old programs that have ended.
         if entries.len() >= PROGRAM_ROWS {
             match entries.iter().position(|entry| entry.process.ending().is_some()) {
@@ -110,22 +106,25 @@ impl Session {
             }
             entries.iter_mut().for_each(|entry| entry.shown = None);
         }
-        match Process::start(name, file, value) {
+        match start_program(name, arguments) {
             Ok(process) => {
                 entries.push(Entry { process, shown: None });
                 String::new()
             }
+            Err(StartError::File(Error::NotFound)) => {
+                format!("There is no program called \"{name}\".")
+            }
+            Err(StartError::File(e)) => format!("Could not read {name}: {e}."),
             Err(e) => format!("Could not start {name} ({e:?})."),
         }
     }
 
     /// Carries out a command and returns what to say about it.
     fn command(&mut self, entries: &mut Vec<Entry>, text: &str) -> String {
-        let mut words = text.split_whitespace();
-        let value = |word: Option<&str>| word.and_then(|w| w.parse().ok()).unwrap_or(0);
-        match (words.next(), words.next()) {
-            (None, _) => String::new(),
-            (Some("stop"), Some(name)) => {
+        let (name, arguments) = text.split_once(' ').unwrap_or((text, ""));
+        match (name, arguments.trim()) {
+            ("", _) => String::new(),
+            ("stop", name) if !name.is_empty() => {
                 let running = |e: &&Entry| e.process.name == name && e.process.ending().is_none();
                 match entries.iter().rev().find(running) {
                     Some(entry) => {
@@ -135,11 +134,11 @@ impl Session {
                     None => format!("\"{name}\" is not running."),
                 }
             }
-            (Some("threads"), None) => {
+            ("threads", "") => {
                 sched::log_threads();
                 "The list of threads is in the kernel log.".into()
             }
-            (Some(name), word) => self.start(entries, name, value(word)),
+            (name, arguments) => self.start(entries, name, arguments),
         }
     }
 
@@ -148,8 +147,11 @@ impl Session {
             let output = entry.process.output();
             let state = match entry.process.ending() {
                 None => (Mark::Active, output),
-                Some(Ending::Finished(0)) => (Mark::Quiet, format!("Done. {output}")),
-                Some(Ending::Finished(code)) => (Mark::Failed, format!("Error {code}. {output}")),
+                Some(Ending::Finished(0)) if output.is_empty() => (Mark::Quiet, "Done".into()),
+                Some(Ending::Finished(0)) => (Mark::Quiet, output),
+                Some(Ending::Finished(code)) => {
+                    (Mark::Failed, if output.is_empty() { format!("Error {code}") } else { output })
+                }
                 Some(Ending::Stopped) => (Mark::Quiet, "Stopped".into()),
                 Some(Ending::Fault(reason)) => (Mark::Failed, format!("Crashed: {reason}")),
             };
@@ -186,6 +188,10 @@ impl Session {
             Detail::Running,
             &line!("{running} program{}, {} threads", plural(running), usage.threads),
         );
+        if let Some(space) = files::space() {
+            let text = line!("{} of {} free", Size(space.free), Size(space.total));
+            self.screen.update(Detail::Files, &text);
+        }
         let seconds = now / SECOND;
         let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
         self.screen.update(Detail::Uptime, &line!("{hours}:{minutes:02}:{:02}", seconds % 60));

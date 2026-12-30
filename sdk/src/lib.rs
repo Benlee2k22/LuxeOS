@@ -6,26 +6,30 @@
 //!
 //! luxe_sdk::program!(main);
 //!
-//! fn main(_value: u64) {
+//! fn main() {
 //!     luxe_sdk::print!("Hello from Luxe OS");
 //! }
 //! ```
 #![no_std]
 
+mod arguments;
+pub mod files;
+
 use core::arch::asm;
 use core::fmt::{self, Write};
 
+pub use arguments::Arguments;
+
 pub use luxe_abi::{self as abi, Error};
 
-/// Names the function that runs when the program starts. It receives one value
-/// from whoever started the program.
+/// Names the function that runs when the program starts.
 #[macro_export]
 macro_rules! program {
     ($main:path) => {
         #[unsafe(no_mangle)]
-        extern "sysv64" fn _start(value: u64) -> ! {
-            let main: fn(u64) = $main;
-            main(value);
+        extern "sysv64" fn _start() -> ! {
+            let main: fn() = $main;
+            main();
             $crate::exit(0)
         }
     };
@@ -35,6 +39,15 @@ macro_rules! program {
 #[macro_export]
 macro_rules! print {
     ($($arg:tt)*) => { $crate::print_line(format_args!($($arg)*)) };
+}
+
+/// Shows one line of text and ends the program with an error.
+#[macro_export]
+macro_rules! fail {
+    ($($arg:tt)*) => {{
+        $crate::print_line(format_args!($($arg)*));
+        $crate::exit(1)
+    }};
 }
 
 /// Performs a system call.
@@ -97,9 +110,30 @@ pub fn processors() -> usize {
     harmless(luxe_abi::PROCESSORS, [0; 4]).unwrap_or(1) as usize
 }
 
-struct TextLine {
-    bytes: [u8; luxe_abi::LONGEST_TEXT],
+/// Text of limited length. Whatever does not fit is left out.
+pub struct TextLine {
+    bytes: [u8; luxe_abi::LONGEST_ARGUMENTS],
     len: usize,
+}
+
+impl Default for TextLine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TextLine {
+    pub const fn new() -> Self {
+        Self { bytes: [0; luxe_abi::LONGEST_ARGUMENTS], len: 0 }
+    }
+
+    pub fn push(&mut self, text: fmt::Arguments) {
+        let _ = self.write_fmt(text);
+    }
+
+    pub fn as_str(&self) -> &str {
+        core::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
+    }
 }
 
 impl Write for TextLine {
@@ -114,10 +148,13 @@ impl Write for TextLine {
 }
 
 pub fn print_line(text: fmt::Arguments) {
-    let mut line = TextLine { bytes: [0; luxe_abi::LONGEST_TEXT], len: 0 };
-    // Text that is too long is cut off.
-    let _ = line.write_fmt(text);
-    let _ = harmless(luxe_abi::PRINT, [line.bytes.as_ptr() as u64, line.len as u64, 0, 0]);
+    let mut line = TextLine::new();
+    line.push(text);
+    let mut length = line.len.min(luxe_abi::LONGEST_TEXT);
+    while !line.as_str().is_char_boundary(length) {
+        length -= 1;
+    }
+    let _ = harmless(luxe_abi::PRINT, [line.bytes.as_ptr() as u64, length as u64, 0, 0]);
 }
 
 /// Reserves memory filled with zeros. It only takes up real memory where it is

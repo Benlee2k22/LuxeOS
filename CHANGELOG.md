@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.4 (30 December 2026)
+
+- Files and folders that stay after a restart
+- Disk drivers for SATA, virtio and NVMe
+- Own FAT32 filesystem with long names, and a disk cache
+- 11 more system calls, for files and for the text behind a command
+- Programs: list, show, write, delete, folder and rename
+- Programs are loaded from files instead of an archive
+- The disk has a second partition of 512 MB for files. Updating the VirtualBox
+  disk keeps its contents
+- Start-up checks for the disk and for files
+
+IDE disks no longer work, because the kernel now needs a driver for the disk it
+starts from. The settings for VirtualBox use SATA.
+
 ## 0.0.3 (30 December 2026)
 
 - Programs run in user mode, each with its own memory

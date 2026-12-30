@@ -15,9 +15,9 @@ No nightly compiler is needed.
 
 | Command | Result |
 |---|---|
-| `cargo xtask run` | Builds and starts Luxe OS in a window |
+| `cargo xtask run` | Builds and starts Luxe OS in a window, with the disk from `build/virtualbox/` |
 | `cargo xtask build` | Creates `build/luxe-os.img` |
-| `cargo xtask virtualbox` | Creates a disk and machine in `build/virtualbox/`. Open `luxe-os.vbox` to use it |
+| `cargo xtask virtualbox` | Creates a disk and machine in `build/virtualbox/`. Keeps the files saved on an older disk there. Open `luxe-os.vbox` to use it |
 | `cargo xtask test` | Boots several virtual machines and checks each one |
 | `cargo xtask check` | Unit tests and linter, warnings are errors |
 | `cargo xtask logo` | Makes the logo pictures again after the artwork changed |
@@ -36,11 +36,12 @@ and a screenshot. For each machine it confirms that:
 - the screen has the right size, background and accent colour
 
 The machines cover 128 MB to 6 GB of memory, 1 to 4 processors, two chipsets,
-virtio, IDE, SATA and NVMe disks, and 1024×768 to 2880×1800 pixels.
+virtio, SATA and NVMe disks, and 1024×768 to 2880×1800 pixels.
 
 More tests type commands on the virtual keyboard, run and stop programs, let some
 of them crash, check that the kernel sleeps when idle, and cause three fatal errors on purpose. One checks the
-message for a damaged kernel. Logs and screenshots are in `build/`.
+message for a damaged kernel. Another saves files, cuts the power, starts again
+from the same disk and looks for them, also from outside with `fsck.fat`. Logs and screenshots are in `build/`.
 
 ## Writing a program
 
@@ -53,12 +54,12 @@ Add a file to `userspace/programs/src/bin` and its name to `PROGRAMS` in
 
 luxe_sdk::program!(main);
 
-fn main(_value: u64) {
+fn main() {
     luxe_sdk::print!("Hello from Luxe OS");
 }
 ```
 
-`sdk/src/lib.rs` lists what programs can do.
+`sdk/src/lib.rs` and `sdk/src/files.rs` list what programs can do.
 
 ## Rules
 
@@ -74,5 +75,6 @@ fn main(_value: u64) {
 
 The tools write only to `target/`, `build/` and, for `fonts`, `assets/fonts/`, and for
 `logo`, `assets/logo/`.
-QEMU gets the disk image in snapshot mode, so even the image does not change.
+The tests give QEMU the disk image in snapshot mode, so that it does not change.
+`cargo xtask run` keeps the changes, on the disk image only.
 Never write the image to a real disk during development.

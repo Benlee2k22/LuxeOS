@@ -124,15 +124,19 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "luxe-abi"
-version = "0.0.3"
+version = "0.0.4"
 
 [[package]]
 name = "luxe-acpi"
-version = "0.0.3"
+version = "0.0.4"
+
+[[package]]
+name = "luxe-block"
+version = "0.0.4"
 
 [[package]]
 name = "luxe-boot"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "luxe-boot-protocol",
  "uefi",
@@ -140,19 +144,28 @@ dependencies = [
 
 [[package]]
 name = "luxe-boot-protocol"
-version = "0.0.3"
+version = "0.0.4"
+
+[[package]]
+name = "luxe-fat32"
+version = "0.0.4"
+dependencies = [
+ "luxe-block",
+]
 
 [[package]]
 name = "luxe-graphics"
-version = "0.0.3"
+version = "0.0.4"
 
 [[package]]
 name = "luxe-kernel"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "luxe-abi",
  "luxe-acpi",
+ "luxe-block",
  "luxe-boot-protocol",
+ "luxe-fat32",
  "luxe-graphics",
  "luxe-keyboard",
  "luxe-memory",
@@ -162,30 +175,30 @@ dependencies = [
 
 [[package]]
 name = "luxe-keyboard"
-version = "0.0.3"
+version = "0.0.4"
 
 [[package]]
 name = "luxe-memory"
-version = "0.0.3"
+version = "0.0.4"
 
 [[package]]
 name = "luxe-pci"
-version = "0.0.3"
+version = "0.0.4"
 
 [[package]]
 name = "luxe-programs"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "luxe-sdk",
 ]
 
 [[package]]
 name = "luxe-scheduler"
-version = "0.0.3"
+version = "0.0.4"
 
 [[package]]
 name = "luxe-sdk"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "luxe-abi",
 ]
@@ -356,9 +369,11 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "xtask"
-version = "0.0.3"
+version = "0.0.4"
 dependencies = [
  "fontdue",
+ "luxe-block",
+ "luxe-fat32",
  "png",
 ]
 

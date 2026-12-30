@@ -16,7 +16,7 @@ static NEXT: AtomicU64 = AtomicU64::new(0);
 static FOUND: AtomicU64 = AtomicU64::new(0);
 static WORKING: AtomicUsize = AtomicUsize::new(0);
 
-fn main(_: u64) {
+fn main() {
     let start = time();
     let threads = processors().clamp(1, 16);
     WORKING.store(threads, Ordering::Relaxed);
