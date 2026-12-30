@@ -31,6 +31,8 @@ start Phase 2 until the owner says so.** The task list for it is in ROADMAP.md.
   calls usable. Load our own GDT before the page allocator hands out any memory.
 - The live page tables, boot stack, `BootInfo`, region array and back buffer are
   all in regions marked `KERNEL`. Only `USABLE` memory is free.
+- Never pass UEFI a memory type of 0x8000_0000 or above. VirtualBox's firmware
+  crashes on it. OVMF does not, so the boot tests cannot catch this.
 - `KERNEL_BASE` is in both `bootloader/protocol/src/lib.rs` and
   `kernel/linker.ld`. Change both.
 - Raise `PROTOCOL_VERSION` when `BootInfo` changes.

@@ -30,9 +30,15 @@ use uefi::{cstr16, println, system};
 
 use paging::{Access, AddressSpace};
 
-/// Marks memory the kernel keeps after start-up. The UEFI specification sets
-/// aside 0x8000_0000 and above for operating system loaders.
-const KERNEL_MEMORY: MemoryType = MemoryType::custom(0x8000_4c58);
+/// Marks memory the kernel keeps after start-up.
+///
+/// UEFI sets aside types from 0x8000_0000 for this purpose, but they must not
+/// be used: the firmware of VirtualBox 7.2 treats them as negative numbers and
+/// crashes. The few small leftovers of the bootloader also have this type.
+const KERNEL_MEMORY: MemoryType = MemoryType::LOADER_DATA;
+
+/// For memory maps, which nobody needs after start-up.
+const TEMPORARY_MEMORY: MemoryType = MemoryType::BOOT_SERVICES_DATA;
 
 type Result<T> = core::result::Result<T, String>;
 
@@ -100,7 +106,7 @@ fn start_kernel(loader_start_tsc: u64) -> Result<core::convert::Infallible> {
 
     // SAFETY: no protocol, allocation or other boot services object is used
     // past this point. `file` was dropped above, `display` closed its protocol.
-    let memory_map = unsafe { boot::exit_boot_services(None) };
+    let memory_map = unsafe { boot::exit_boot_services(Some(TEMPORARY_MEMORY)) };
 
     let mut count = 0;
     for entry in memory_map.entries() {
@@ -112,7 +118,8 @@ fn start_kernel(loader_start_tsc: u64) -> Result<core::convert::Infallible> {
     }
     info.memory_region_count = count as u32;
 
-    // The map lives in loader memory. Freeing it would need boot services.
+    // The map is in memory the kernel will reuse. Freeing it here would need
+    // boot services.
     core::mem::forget(memory_map);
 
     // SAFETY: `info_phys` is a zeroed page owned by this function, large enough
@@ -135,7 +142,7 @@ fn read_kernel() -> Result<Vec<u8>> {
 
 /// Finds the end of physical memory and how many map entries to make room for.
 fn survey_memory() -> Result<(u64, usize)> {
-    let map = boot::memory_map(MemoryType::LOADER_DATA)
+    let map = boot::memory_map(TEMPORARY_MEMORY)
         .map_err(|e| format!("Cannot read the memory map ({e})."))?;
     let top = map
         .entries()
@@ -188,7 +195,7 @@ fn memory_kind(ty: MemoryType) -> MemoryKind {
         MemoryType::CONVENTIONAL
         | MemoryType::BOOT_SERVICES_CODE
         | MemoryType::BOOT_SERVICES_DATA => MemoryKind::USABLE,
-        MemoryType::LOADER_CODE | MemoryType::LOADER_DATA => MemoryKind::LOADER,
+        MemoryType::LOADER_CODE => MemoryKind::LOADER,
         MemoryType::ACPI_RECLAIM => MemoryKind::ACPI_TABLES,
         MemoryType::ACPI_NON_VOLATILE => MemoryKind::ACPI_NVS,
         MemoryType::RUNTIME_SERVICES_CODE | MemoryType::RUNTIME_SERVICES_DATA => {

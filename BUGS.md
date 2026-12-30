@@ -13,11 +13,12 @@
 | 7 | Secure Boot must be off, because the bootloader is not signed. | Phase 12 |
 | 8 | The clock measurement waits about 15 ms in a loop. | Phase 2, timer interrupts |
 | 9 | Text has no kerning. | Phase 6 |
-| 10 | The VirtualBox disk is verified, but Luxe OS has not been started in VirtualBox yet. | Waiting: the owner's PC has AMD-V turned off, which VirtualBox needs. QEMU does not |
+| 10 | The VirtualBox disk is verified, but Luxe OS has not been started in VirtualBox yet. | In progress on the owner's PC, VirtualBox 7.2.24 |
 
 ## Fixed
 
 | Problem | Cause | Fix |
 |---|---|---|
 | `fsck.fat` reported damaged folders on the boot partition | The `fatfs` library stores long names for `.` and `..`, which the FAT specification does not allow | Replaced it with our own FAT32 writer |
+| VirtualBox's firmware crashed with a page fault while our bootloader ran | It treats memory types from 0x8000_0000 as negative numbers and reads outside a table | Kernel memory uses the standard loader data type |
 | VirtualBox refused the disk with `VERR_VD_VDI_INVALID_HEADER` | The header holds the sector size twice, and the second copy was missing. QEMU does not check it | Both are written, and a unit test repeats VirtualBox's own checks |
