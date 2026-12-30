@@ -4,6 +4,8 @@ description = "The contract between the Luxe OS bootloader and the Luxe Kernel"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [lints]

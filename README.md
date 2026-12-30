@@ -56,5 +56,12 @@ Type a program's name and press Enter:
 | [BUGS.md](BUGS.md) | Known problems and limits |
 | [CHANGELOG.md](CHANGELOG.md) | What changed in each version |
 
+## Licence
+
+Luxe OS is free software under the GNU General Public License, version 3. You may
+use, study, share and change it. If you pass on a changed version, you must share
+its source code under the same licence. It comes without any warranty. See
+[LICENSE](LICENSE).
+
 The Geist typeface is used under the SIL Open Font License
-(`assets/fonts/source/LICENSE.txt`). Luxe OS itself has no licence yet.
+(`assets/fonts/source/LICENSE.txt`).
