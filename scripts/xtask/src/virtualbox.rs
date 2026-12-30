@@ -58,6 +58,7 @@ fn vdi(raw: &[u8]) -> Vec<u8> {
         (0x154, map_at as u32),
         (0x158, data_at as u32),
         (0x168, 512), // Sector size.
+        (0x1d4, 512), // The same again. VirtualBox refuses the disk without it.
         (0x178, BLOCK as u32),
         (0x180, count as u32),
         (0x184, (data.len() / BLOCK) as u32),
@@ -154,6 +155,23 @@ mod tests {
         let map = &file[512..524];
         assert_eq!(map[..4], ZERO_BLOCK.to_le_bytes());
         assert_eq!(map[8..], [0; 4]);
+    }
+
+    /// The checks VirtualBox makes when it opens a disk. QEMU makes fewer.
+    #[test]
+    fn header_passes_the_checks_of_virtualbox() {
+        let file = vdi(&vec![1; 2 * BLOCK]);
+        let at = |at: usize| u32::from_le_bytes(file[at..at + 4].try_into().unwrap()) as usize;
+        let header_end = 0x48 + at(0x48);
+        assert_eq!(header_end, 0x1d8);
+        assert_eq!((at(0x168), at(0x1d4)), (512, 512));
+        assert!(at(0x154) >= header_end);
+        assert!(at(0x158) >= at(0x154) + at(0x180) * 4);
+        assert!(at(0x178).is_power_of_two());
+        assert_eq!(at(0x180) * at(0x178), at(0x170));
+        assert!(at(0x184) <= at(0x180));
+        assert!(file[0x188..0x198].iter().any(|&b| b != 0));
+        assert!(file[0x198..0x1a8].iter().any(|&b| b != 0));
     }
 
     #[test]
