@@ -23,20 +23,45 @@ const EFI_SYSTEM_PARTITION: [u8; 16] = [
 const DISK_ID: [u8; 16] = *b"LUXE-OS\x40\x80DEVDISK";
 const PARTITION_ID: [u8; 16] = *b"LUXE-OS\x40\x80DEVBOOT";
 
-pub fn create(path: &Path, bootloader: &[u8], kernel: &[u8]) -> Result<()> {
+pub fn create(path: &Path, bootloader: &[u8], kernel: &[u8], programs: &[u8]) -> Result<()> {
     let mut disk = vec![0; DISK_SECTORS as usize * SECTOR];
     write_partition_table(&mut disk);
     let start = PARTITION_START as usize * SECTOR;
     let end = (PARTITION_END as usize + 1) * SECTOR;
     let tree = [
         Node::Folder("EFI", &[Node::Folder("BOOT", &[Node::File("BOOTX64.EFI", bootloader)])]),
-        Node::Folder("LUXE", &[Node::File("KERNEL.ELF", kernel)]),
+        Node::Folder(
+            "LUXE",
+            &[Node::File("KERNEL.ELF", kernel), Node::File("PROGRAMS.LXA", programs)],
+        ),
     ];
     fat32::write(&mut disk[start..end], "LUXE OS", PARTITION_START as u32, &tree)?;
     std::fs::write(path, disk).map_err(|e| {
         format!("cannot write {}: {e}. Is the virtual machine still running?", path.display())
     })?;
     Ok(())
+}
+
+/// Packs programs for the bootloader. `bootloader/protocol/src/archive.rs`
+/// describes the format.
+pub fn archive(files: &[(&str, Vec<u8>)]) -> Result<Vec<u8>> {
+    const ENTRY: usize = 40;
+    let mut out = b"LXA1".to_vec();
+    out.extend(u32::try_from(files.len())?.to_le_bytes());
+    let mut offset = out.len() + files.len() * ENTRY;
+    for (name, contents) in files {
+        let mut padded = [0; 32];
+        padded
+            .get_mut(..name.len())
+            .ok_or("a program name is too long")?
+            .copy_from_slice(name.as_bytes());
+        out.extend(padded);
+        out.extend(u32::try_from(offset)?.to_le_bytes());
+        out.extend(u32::try_from(contents.len())?.to_le_bytes());
+        offset += contents.len();
+    }
+    files.iter().for_each(|(_, contents)| out.extend(contents));
+    Ok(out)
 }
 
 fn write_partition_table(disk: &mut [u8]) {

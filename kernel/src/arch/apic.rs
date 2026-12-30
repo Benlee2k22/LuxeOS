@@ -1,12 +1,13 @@
 //! Interrupt controllers: the local APIC in each processor, the I/O APICs that
 //! collect device interrupts, and the old PICs, which are only turned off.
 
-use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use luxe_acpi::{InterruptModel, Line};
 
-use super::interrupts::{APIC_ERROR, SPURIOUS, TIMER};
+use super::cpu::{read_msr, write_msr};
+use super::interrupts::{self, APIC_ERROR, SPURIOUS, TIMER};
+use super::percpu;
 use super::port::Port;
 use crate::memory;
 
@@ -21,6 +22,8 @@ const PRIORITY: u32 = 0x80;
 const END_OF_INTERRUPT: u32 = 0xb0;
 const SPURIOUS_VECTOR: u32 = 0xf0;
 const ERROR_STATUS: u32 = 0x280;
+const COMMAND_LOW: u32 = 0x300;
+const COMMAND_HIGH: u32 = 0x310;
 const TIMER_ENTRY: u32 = 0x320;
 const LINE0_ENTRY: u32 = 0x350;
 const ERROR_ENTRY: u32 = 0x370;
@@ -34,28 +37,6 @@ const DIVIDE_BY_16: u32 = 0b0011;
 /// Virtual address of the registers, or 0 in x2APIC mode, where they are
 /// processor registers.
 static REGISTERS: AtomicU64 = AtomicU64::new(0);
-
-fn read_msr(register: u32) -> u64 {
-    let (low, high): (u32, u32);
-    // SAFETY: only used for the APIC registers above, which exist on every
-    // x86_64 processor and can be read without side effects.
-    unsafe {
-        asm!("rdmsr", in("ecx") register, out("eax") low, out("edx") high,
-            options(nomem, nostack, preserves_flags));
-    }
-    u64::from(high) << 32 | u64::from(low)
-}
-
-/// # Safety
-///
-/// The value must be valid for the register and must not break memory safety.
-unsafe fn write_msr(register: u32, value: u64) {
-    // SAFETY: guaranteed by the caller.
-    unsafe {
-        asm!("wrmsr", in("ecx") register, in("eax") value as u32, in("edx") (value >> 32) as u32,
-            options(nostack, preserves_flags));
-    }
-}
 
 fn read(register: u32) -> u32 {
     match REGISTERS.load(Ordering::Relaxed) {
@@ -95,8 +76,8 @@ fn disable_pics() {
     data2.write(0xff);
 }
 
-/// Prepares the local APIC of this processor. Returns `None` if its registers
-/// cannot be mapped.
+/// Finds the registers and prepares the APIC of the first processor. Returns
+/// `None` if they cannot be mapped.
 pub fn init(model: &InterruptModel) -> Option<()> {
     disable_pics();
     let base = read_msr(APIC_BASE);
@@ -104,8 +85,16 @@ pub fn init(model: &InterruptModel) -> Option<()> {
         let address = if model.local_apic != 0 { model.local_apic } else { base & 0xf_ffff_f000 };
         REGISTERS.store(memory::map_device(address, 4096)?, Ordering::Relaxed);
     }
-    // SAFETY: this only sets the enable bit and keeps the address and mode.
-    unsafe { write_msr(APIC_BASE, base | ENABLED) };
+    init_processor();
+    Some(())
+}
+
+/// Prepares the local APIC of the current processor. The registers are at the
+/// same address on all of them.
+pub fn init_processor() {
+    let mode = if uses_x2apic() { ENABLED | X2APIC } else { ENABLED };
+    // SAFETY: this only sets the enable bits and keeps the address.
+    unsafe { write_msr(APIC_BASE, read_msr(APIC_BASE) | mode) };
 
     write(LINE0_ENTRY, MASKED);
     write(TIMER_ENTRY, MASKED);
@@ -115,7 +104,55 @@ pub fn init(model: &InterruptModel) -> Option<()> {
     // Bit 8 switches the APIC on.
     write(SPURIOUS_VECTOR, 1 << 8 | u32::from(SPURIOUS));
     end_of_interrupt();
-    Some(())
+}
+
+/// Sends a command to other processors. `target` is an APIC number.
+fn send(target: u32, command: u32) {
+    const PENDING: u32 = 1 << 12;
+    // The two halves must not be separated by an interrupt that sends as well.
+    let interrupts_were_on = interrupts::disable();
+    if uses_x2apic() {
+        let value = u64::from(target) << 32 | u64::from(command);
+        // SAFETY: the command only interrupts processors, and every vector has
+        // a handler. Start commands come from `smp`, which prepares the code.
+        unsafe { write_msr(X2APIC_FIRST + (COMMAND_LOW >> 4), value) };
+    } else {
+        while read(COMMAND_LOW) & PENDING != 0 {
+            core::hint::spin_loop();
+        }
+        write(COMMAND_HIGH, target << 24);
+        write(COMMAND_LOW, command);
+    }
+    if interrupts_were_on {
+        interrupts::enable();
+    }
+}
+
+const ASSERT: u32 = 1 << 14;
+const ALL_OTHERS: u32 = 0b11 << 18;
+
+pub fn interrupt(cpu: &percpu::PerCpu, vector: u8) {
+    send(cpu.apic_id, ASSERT | u32::from(vector));
+}
+
+pub fn interrupt_others(vector: u8) {
+    send(0, ALL_OTHERS | ASSERT | u32::from(vector));
+}
+
+/// Interrupts the other processors even if they have interrupts turned off.
+pub fn stop_others() {
+    if percpu::all().count() > 1 {
+        send(0, ALL_OTHERS | ASSERT | 0b100 << 8);
+    }
+}
+
+pub fn send_init(target: u32) {
+    send(target, ASSERT | 0b101 << 8);
+}
+
+/// Starts a processor at the given page below 1 MB.
+pub fn send_start(target: u32, page: u8) {
+    send(target, ASSERT | 0b110 << 8 | u32::from(page));
 }
 
 pub fn uses_x2apic() -> bool {
@@ -148,7 +185,7 @@ pub fn set_timer(count: u32) {
     write(TIMER_START, count);
 }
 
-fn local_id() -> u32 {
+pub fn local_id() -> u32 {
     let id = read(ID);
     if uses_x2apic() { id } else { id >> 24 }
 }

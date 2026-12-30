@@ -25,12 +25,14 @@ overflow-test = []
 input-test = []
 
 [dependencies]
+luxe-abi.workspace = true
 luxe-acpi.workspace = true
 luxe-boot-protocol.workspace = true
 luxe-graphics.workspace = true
 luxe-keyboard.workspace = true
 luxe-memory.workspace = true
 luxe-pci.workspace = true
+luxe-scheduler.workspace = true
 
 [lints]
 workspace = true

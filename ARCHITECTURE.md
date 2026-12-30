@@ -14,7 +14,9 @@
 6. It takes over free memory, starts the heap, the interrupt controllers, the
    timer and the keyboard, and looks for PCI devices. Each step shows on the
    screen when it has finished.
-7. It handles events and sleeps in between.
+7. It starts its first threads and the other processors, then runs programs that
+   test multitasking and isolation.
+8. It shows the list of programs, takes commands and sleeps in between.
 
 ## Crates
 
@@ -27,6 +29,10 @@
 | `memory/` | `luxe-memory` | Page allocator and heap |
 | `drivers/keyboard/` | `luxe-keyboard` | Scan codes to keys, no unsafe code |
 | `drivers/pci/` | `luxe-pci` | PCI device search, no unsafe code |
+| `scheduler/` | `luxe-scheduler` | Decides which thread runs next, no unsafe code |
+| `sdk/abi/` | `luxe-abi` | Numbers and rules of the system calls |
+| `sdk/` | `luxe-sdk` | What programs are written with |
+| `userspace/programs/` | `luxe-programs` | The programs on the disk |
 | `graphics/` | `luxe-graphics` | Software drawing, no unsafe code |
 | `scripts/xtask/` | `xtask` | Build, run and test tool for the host |
 
@@ -39,7 +45,7 @@ tool uses `fontdue` and `png`.
 
 | Address | Contents | Access |
 |---|---|---|
-| `0x0` to `0x7fff_ffff_ffff` | Empty. Will hold user programs | none |
+| `0x1_0000` to `0x7fff_fffe_ffff` | The current program | per section |
 | `0xffff_8000_0000_0000` | All physical memory | read, write |
 | `0xffff_c000_0000_0000` | Large heap blocks and device registers, 1 GiB | read, write |
 | `0xffff_ff00_0000_0000` | Framebuffer, write-combining | read, write |
@@ -67,6 +73,32 @@ start-up and panics if one is.
   happen, and the processor sleeps until then.
 - The keyboard handler only stores the byte. Everything else happens outside
   the handler.
+
+## Threads
+
+- **One queue for all cores.** Each thread has a virtual clock that advances while
+  it runs, more slowly for important threads. The thread that is furthest behind
+  goes first. Nobody can be shut out completely.
+- A time slice lasts 5 ms, but only while other threads are waiting. A thread
+  that is alone is never interrupted.
+- An idle core sleeps until another core sends it work or one of its own threads
+  wants to wake up.
+- The scheduler lock stays closed during a switch, so no core can continue a
+  thread that another one is still leaving.
+
+## Programs
+
+- A program is an ELF file. Its sections are readable, writable or executable,
+  but never writable and executable.
+- Each program has its own page tables. The kernel's half is the same in all of
+  them and closed to programs.
+- Memory is allocated when it is first used, up to 64 MB per program.
+- A program enters the kernel with the `syscall` instruction. The kernel copies
+  data through its own map after checking that the program owns the address.
+- Breaking a rule ends the program, not the system. Its memory goes back, which
+  the start-up checks verify to the byte.
+- For now the bootloader loads all programs in one archive. From Phase 4 on they
+  are files.
 
 ## Main decisions
 

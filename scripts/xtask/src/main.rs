@@ -102,12 +102,15 @@ pub fn bootloader_path() -> PathBuf {
     target_folder().join("x86_64-unknown-uefi/release/luxe-boot.efi")
 }
 
-/// Builds the bootloader and kernel and puts them on a disk image.
+/// The programs that go on the disk image, from `userspace/programs`.
+const PROGRAMS: [&str; 4] = ["check", "clock", "crash", "primes"];
+
+/// Builds everything and puts them on a disk image.
 ///
 /// Images with extra kernel features get their own file name, so a test build
 /// never replaces the normal one.
 pub fn build_image(kernel_features: &[&str]) -> Result<PathBuf> {
-    println!("Building the bootloader and kernel");
+    println!("Building the bootloader, kernel and programs");
     execute(cargo().args([
         "build",
         "--release",
@@ -115,6 +118,14 @@ pub fn build_image(kernel_features: &[&str]) -> Result<PathBuf> {
         "luxe-boot",
         "--target",
         "x86_64-unknown-uefi",
+    ]))?;
+    execute(cargo().args([
+        "build",
+        "--release",
+        "--package",
+        "luxe-programs",
+        "--target",
+        "x86_64-unknown-none",
     ]))?;
     let mut kernel = cargo();
     kernel.args([
@@ -133,14 +144,24 @@ pub fn build_image(kernel_features: &[&str]) -> Result<PathBuf> {
     let bootloader = std::fs::read(bootloader_path())?;
     let kernel = std::fs::read(target_folder().join("x86_64-unknown-none/release/luxe-kernel"))?;
 
+    let programs = PROGRAMS
+        .iter()
+        .map(|&name| {
+            let path = target_folder().join("x86_64-unknown-none/release").join(name);
+            Ok((name, std::fs::read(path)?))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let programs = image::archive(&programs)?;
+
     let name = ["luxe-os"].iter().chain(kernel_features).copied().collect::<Vec<_>>().join("-");
     let path = output()?.join(format!("{name}.img"));
-    image::create(&path, &bootloader, &kernel)?;
+    image::create(&path, &bootloader, &kernel, &programs)?;
     println!(
-        "Created {} (bootloader {} KiB, kernel {} KiB)",
+        "Created {} (bootloader {} KiB, kernel {} KiB, programs {} KiB)",
         path.display(),
         bootloader.len().div_ceil(1024),
-        kernel.len().div_ceil(1024)
+        kernel.len().div_ceil(1024),
+        programs.len().div_ceil(1024)
     );
     Ok(path)
 }
@@ -153,12 +174,15 @@ fn check() -> Result<()> {
         "luxe-keyboard",
         "luxe-memory",
         "luxe-pci",
+        "luxe-scheduler",
         "xtask",
     ];
     execute(cargo().arg("test").args(libraries.iter().flat_map(|name| ["--package", name])))?;
-    for (package, target) in
-        [("luxe-boot", "x86_64-unknown-uefi"), ("luxe-kernel", "x86_64-unknown-none")]
-    {
+    for (package, target) in [
+        ("luxe-boot", "x86_64-unknown-uefi"),
+        ("luxe-kernel", "x86_64-unknown-none"),
+        ("luxe-programs", "x86_64-unknown-none"),
+    ] {
         execute(cargo().args([
             "clippy",
             "--release",

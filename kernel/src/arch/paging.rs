@@ -2,18 +2,28 @@
 //! tightens them and adds its own mappings.
 
 use core::arch::asm;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 use luxe_boot_protocol::{DIRECT_MAP_BASE, PAGE_SIZE};
 
 const PRESENT: u64 = 1;
 const WRITABLE: u64 = 1 << 1;
+const USER: u64 = 1 << 2;
 const WRITE_THROUGH: u64 = 1 << 3;
 const NO_CACHE: u64 = 1 << 4;
 const LARGE: u64 = 1 << 7;
 const NO_EXECUTE: u64 = 1 << 63;
 const ADDRESS_MASK: u64 = 0x000f_ffff_ffff_f000;
 
-fn root() -> u64 {
+/// The tables of the kernel itself, without any program.
+static KERNEL_ROOT: AtomicU64 = AtomicU64::new(0);
+
+pub fn kernel_root() -> u64 {
+    KERNEL_ROOT.load(Ordering::Relaxed)
+}
+
+/// The tables in use on the current processor.
+pub fn root() -> u64 {
     let cr3: u64;
     // SAFETY: reading CR3 has no side effects, and the kernel runs in ring 0.
     unsafe { asm!("mov {}, cr3", out(reg) cr3, options(nomem, nostack, preserves_flags)) };
@@ -34,17 +44,34 @@ pub unsafe fn remove_identity_map() {
         // map. It has 512 entries, and the caller no longer needs these.
         unsafe { table.add(index).write_volatile(0) };
     }
-    // SAFETY: reloading CR3 with its own value only drops cached translations.
-    // No page is marked global.
-    unsafe { asm!("mov cr3, {}", in(reg) root(), options(nostack, preserves_flags)) };
+    KERNEL_ROOT.store(root(), Ordering::Relaxed);
+    flush();
+}
+
+/// Makes this processor forget all address translations.
+pub fn flush() {
+    // SAFETY: the tables stay the same. No page is marked global.
+    unsafe { activate(root()) };
+}
+
+/// # Safety
+///
+/// `root` must be a complete set of tables that contains the whole kernel.
+pub unsafe fn activate(root: u64) {
+    // SAFETY: guaranteed by the caller.
+    unsafe { asm!("mov cr3, {}", in(reg) root, options(nostack, preserves_flags)) };
 }
 
 #[derive(Clone, Copy)]
 pub enum Kind {
-    /// Ordinary memory: read and write, never execute.
+    /// Kernel memory: read and write, never execute.
     Memory,
     /// Device registers: also never cached.
     Device,
+    /// Kernel code. Only used to start processors.
+    Code,
+    /// Memory of a program.
+    Program { write: bool, execute: bool },
 }
 
 /// The entry for `virt` in the lowest table. With `new_table`, missing tables
@@ -52,16 +79,22 @@ pub enum Kind {
 ///
 /// # Safety
 ///
-/// Nothing else may use the page tables at the same time, and `new_table` must
-/// return unused, zeroed pages in the direct map.
-unsafe fn find_entry(virt: u64, mut new_table: impl FnMut() -> Option<u64>) -> Option<*mut u64> {
-    let mut table = root();
+/// `root` must be a live set of tables that nothing else changes at the same
+/// time, and `new_table` must return unused, zeroed pages.
+unsafe fn find_entry(
+    root: u64,
+    virt: u64,
+    mut new_table: impl FnMut() -> Option<u64>,
+) -> Option<*mut u64> {
+    // Programs may use a page only if every level allows it.
+    let user = if virt < 1 << 47 { USER } else { 0 };
+    let mut table = root;
     for level in [3, 2, 1] {
         let slot = entry_at(table, virt >> (12 + 9 * level));
         // SAFETY: `slot` is in a live page table, seen through the direct map.
         let mut entry = unsafe { slot.read() };
         if entry & PRESENT == 0 {
-            entry = new_table()? | PRESENT | WRITABLE;
+            entry = new_table()? | PRESENT | WRITABLE | user;
             // SAFETY: as above. The new table is empty, so this maps nothing.
             unsafe { slot.write(entry) };
         } else if entry & LARGE != 0 {
@@ -81,24 +114,30 @@ fn entry_at(table: u64, index: u64) -> *mut u64 {
 ///
 /// # Safety
 ///
-/// As for `find_entry`. `virt` must be an unused kernel address, and `phys`
-/// must be a page that is safe to access in this way.
+/// As for `find_entry`. `virt` must be unused, and `phys` must be a page that is
+/// safe to access in this way.
 pub unsafe fn map(
+    root: u64,
     virt: u64,
     phys: u64,
     kind: Kind,
     new_table: impl FnMut() -> Option<u64>,
 ) -> Option<()> {
     debug_assert!(virt.is_multiple_of(PAGE_SIZE) && phys.is_multiple_of(PAGE_SIZE));
-    let flags = match kind {
-        Kind::Memory => PRESENT | WRITABLE | NO_EXECUTE,
-        Kind::Device => PRESENT | WRITABLE | NO_EXECUTE | NO_CACHE | WRITE_THROUGH,
-    };
+    let flags = PRESENT
+        | match kind {
+            Kind::Memory => WRITABLE | NO_EXECUTE,
+            Kind::Device => WRITABLE | NO_EXECUTE | NO_CACHE | WRITE_THROUGH,
+            Kind::Code => 0,
+            Kind::Program { write: true, .. } => USER | WRITABLE | NO_EXECUTE,
+            Kind::Program { execute: true, .. } => USER,
+            Kind::Program { .. } => USER | NO_EXECUTE,
+        };
     // SAFETY: guaranteed by the caller.
-    let slot = unsafe { find_entry(virt, new_table)? };
+    let slot = unsafe { find_entry(root, virt, new_table)? };
     // SAFETY: `slot` is a live entry. Changing an absent one needs no flush.
     unsafe {
-        if slot.read() & PRESENT != 0 {
+        if slot.read() != 0 {
             return None;
         }
         slot.write(phys | flags);
@@ -106,20 +145,87 @@ pub unsafe fn map(
     Some(())
 }
 
-/// Removes the mapping of one page and returns its physical address.
+/// Returns the physical address of a mapped page.
 ///
 /// # Safety
 ///
-/// As for `find_entry`. Nothing may use the page afterwards. Only the current
-/// processor forgets the mapping, which is enough while just one is running.
-pub unsafe fn unmap(virt: u64) -> Option<u64> {
+/// As for `find_entry`.
+pub unsafe fn translate(root: u64, virt: u64) -> Option<u64> {
     // SAFETY: guaranteed by the caller.
-    let slot = unsafe { find_entry(virt, || None)? };
-    // SAFETY: `slot` is a live entry, and the caller gives up the page.
-    let entry = unsafe { slot.replace(0) };
-    // SAFETY: only drops a cached translation.
-    unsafe { asm!("invlpg [{}]", in(reg) virt, options(nostack, preserves_flags)) };
+    let entry = unsafe { find_entry(root, virt, || None)?.read() };
     (entry & PRESENT != 0).then_some(entry & ADDRESS_MASK)
+}
+
+/// First half of removing a page: makes it unreachable, but remembers what was
+/// there. `tlb::flush_everywhere` must follow before `take_unmapped`.
+///
+/// # Safety
+///
+/// As for `find_entry`. Nothing may use the page afterwards.
+pub unsafe fn unmap(root: u64, virt: u64) {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        if let Some(slot) = find_entry(root, virt, || None) {
+            slot.write(slot.read() & !PRESENT);
+        }
+    }
+}
+
+/// Second half: clears the entry and returns the physical page, which is free
+/// for other uses now.
+///
+/// # Safety
+///
+/// As for `find_entry`, after `unmap` and a flush on all processors.
+pub unsafe fn take_unmapped(root: u64, virt: u64) -> Option<u64> {
+    // SAFETY: guaranteed by the caller.
+    let entry = unsafe { find_entry(root, virt, || None)?.replace(0) };
+    (entry != 0).then_some(entry & ADDRESS_MASK)
+}
+
+/// Fills a new top-level table with the kernel's half.
+///
+/// All programs share the tables below it, so later changes to kernel mappings
+/// show up everywhere. The top level itself must not change any more.
+///
+/// # Safety
+///
+/// `new` must be an unused, zeroed page.
+pub unsafe fn copy_kernel_half(new: u64) {
+    for index in 256..512 {
+        // SAFETY: both are whole tables in the direct map.
+        unsafe { entry_at(new, index).write(entry_at(kernel_root(), index).read()) };
+    }
+}
+
+/// Hands every page and table of a program's half to `free`.
+///
+/// # Safety
+///
+/// No processor may use the tables any more. All mapped pages must belong to
+/// the program alone.
+pub unsafe fn free_program_half(root: u64, free: &mut impl FnMut(u64)) {
+    for index in 0..256 {
+        // SAFETY: guaranteed by the caller.
+        unsafe { free_below(entry_at(root, index).read(), 3, free) };
+    }
+}
+
+/// # Safety
+///
+/// As for `free_program_half`. `entry` must come from a table at `level`.
+unsafe fn free_below(entry: u64, level: u32, free: &mut impl FnMut(u64)) {
+    if entry == 0 {
+        return;
+    }
+    let address = entry & ADDRESS_MASK;
+    if level > 0 {
+        for index in 0..512 {
+            // SAFETY: the entry points to a table one level down.
+            unsafe { free_below(entry_at(address, index).read(), level - 1, free) };
+        }
+    }
+    free(address);
 }
 
 #[derive(Default)]

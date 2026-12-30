@@ -11,6 +11,30 @@ Only real measurements go in this file, with the setup they came from.
 | Base installation | below 3 GB | No installer yet |
 | Boot time | below 5 s on suitable hardware | Not measured on hardware |
 
+## 0.0.3 (30 December 2026)
+
+Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.
+
+| Machine | Firmware | Bootloader | Kernel |
+|---|---|---|---|
+| 512 MB, 2 CPUs, 1280×800, virtio | 1364 ms | 24 ms | 102 ms |
+| 128 MB, 1 CPU, 1024×768, IDE | 1530 ms | 98 ms | 77 ms |
+| 6 GB, 4 CPUs, 1920×1080, NVMe | 1059 ms | 21 ms | 139 ms |
+| 512 MB, 2 CPUs, 2880×1800, SATA | 1433 ms | 31 ms | 123 ms |
+
+- The kernel time now includes starting the other processors and running 17
+  programs that test multitasking and isolation.
+- Memory in use at 1280×800, with programs that have ended still in the list:
+  6.4 MB.
+- Idle, with one program that wakes up every second: over 1 second on 2
+  processors they slept for 99.96% of the time and woke 5 times.
+- `primes` took 10.5 s on 2 emulated processors.
+- The kernel file is 741 KB.
+
+Reliability: 200 starts out of 200 passed all checks, 40 each with 2, 3, 4, 8 and
+16 processors. Two soak tests of 100 seconds ran 1,529 typed commands and ended 945
+programs, 235 of them by crashing. The kernel reported no error.
+
 ## 0.0.2 (30 December 2026)
 
 Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.

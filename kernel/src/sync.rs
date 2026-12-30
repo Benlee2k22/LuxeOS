@@ -2,7 +2,7 @@ use core::cell::UnsafeCell;
 use core::ops::{Deref, DerefMut};
 use core::sync::atomic::{AtomicBool, Ordering};
 
-use crate::arch::interrupts;
+use crate::arch::{interrupts, tlb};
 
 /// A lock that waits in place. Meant for short sections.
 ///
@@ -34,6 +34,8 @@ impl<T> SpinLock<T> {
             .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
             .is_err()
         {
+            // The holder may be waiting for this processor to flush.
+            tlb::poll();
             core::hint::spin_loop();
         }
         Guard { lock: self, interrupts_were_on }

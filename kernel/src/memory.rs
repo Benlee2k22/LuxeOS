@@ -8,6 +8,7 @@ use luxe_boot_protocol::{BootInfo, DIRECT_MAP_BASE, MemoryKind, MemoryRegion, PA
 use luxe_memory::{Bitmap, Heap, PageSource};
 
 use crate::arch::paging::{self, Kind};
+use crate::arch::tlb;
 use crate::sync::SpinLock;
 
 /// Physical pages. The number of a page is its address divided by its size.
@@ -72,14 +73,15 @@ fn allocate_frame() -> Option<u64> {
     Some(frame as u64 * PAGE_SIZE)
 }
 
-fn allocate_table() -> Option<u64> {
+/// Returns a page filled with zeros.
+pub fn allocate_table() -> Option<u64> {
     let frame = allocate_frame()?;
     // SAFETY: the page was just allocated and is part of the direct map.
     unsafe { ((DIRECT_MAP_BASE + frame) as *mut u8).write_bytes(0, PAGE_SIZE as usize) };
     Some(frame)
 }
 
-fn free_frame(address: u64) {
+pub fn free_frame(address: u64) {
     let result = FRAMES.lock().as_mut().map(|f| f.free((address / PAGE_SIZE) as usize, 1));
     assert!(result == Some(Ok(())), "physical page {address:#x} was freed twice");
 }
@@ -97,14 +99,26 @@ fn release_area(address: u64, pages: usize) {
     assert!(result == Some(Ok(())), "kernel address {address:#x} was freed twice");
 }
 
+/// Changes to the kernel's own mappings, one at a time.
+static KERNEL_TABLES: SpinLock<()> = SpinLock::new(());
+
+/// # Safety
+///
+/// As for `paging::map` with the kernel's tables.
+unsafe fn map_kernel(virt: u64, phys: u64, kind: Kind) -> Option<()> {
+    let _guard = KERNEL_TABLES.lock();
+    // SAFETY: guaranteed by the caller, and the lock keeps others away.
+    unsafe { paging::map(paging::kernel_root(), virt, phys, kind, allocate_table) }
+}
+
 fn map_block(pages: usize) -> Option<u64> {
     let start = reserve_area(pages)?;
     for index in 0..pages {
         let address = start + index as u64 * PAGE_SIZE;
         let mapped = allocate_frame().and_then(|frame| {
             // SAFETY: the address was just reserved and the page just
-            // allocated. Only the heap gets here, and it holds its lock.
-            let mapped = unsafe { paging::map(address, frame, Kind::Memory, allocate_table) };
+            // allocated.
+            let mapped = unsafe { map_kernel(address, frame, Kind::Memory) };
             if mapped.is_none() {
                 free_frame(frame);
             }
@@ -124,17 +138,29 @@ fn map_block(pages: usize) -> Option<u64> {
 /// `start` must come from `reserve_area(reserved)`, its first `mapped` pages
 /// must be mapped, and nothing may use the block afterwards.
 unsafe fn unmap_block(start: u64, mapped: usize, reserved: usize) {
-    for index in 0..mapped {
-        // SAFETY: guaranteed by the caller.
-        let frame = unsafe { paging::unmap(start + index as u64 * PAGE_SIZE) };
-        free_frame(frame.expect("a heap block was not mapped"));
+    let pages = || (0..mapped).map(|index| start + index as u64 * PAGE_SIZE);
+    let root = paging::kernel_root();
+    {
+        let _guard = KERNEL_TABLES.lock();
+        // SAFETY: guaranteed by the caller, and the lock keeps others away.
+        pages().for_each(|page| unsafe { paging::unmap(root, page) });
+    }
+    if mapped > 0 {
+        tlb::flush_everywhere();
+    }
+    for page in pages() {
+        let guard = KERNEL_TABLES.lock();
+        // SAFETY: as above, and no processor remembers the page any more.
+        let frame = unsafe { paging::take_unmapped(root, page) };
+        drop(guard);
+        free_frame(frame.expect("a kernel block was not mapped"));
     }
     release_area(start, reserved);
 }
 
 /// Maps device registers for good and returns their virtual address.
 ///
-/// Only start-up code uses this, before anything else changes page tables.
+/// Only start-up code uses this.
 pub fn map_device(phys: u64, size: u64) -> Option<u64> {
     let offset = phys % PAGE_SIZE;
     let pages = (offset + size).div_ceil(PAGE_SIZE);
@@ -142,9 +168,54 @@ pub fn map_device(phys: u64, size: u64) -> Option<u64> {
     for at in (0..pages).map(|index| index * PAGE_SIZE) {
         // SAFETY: the address was just reserved. Mapping alone does not touch
         // the device. The caller knows what lies at `phys`.
-        unsafe { paging::map(start + at, phys - offset + at, Kind::Device, allocate_table)? };
+        unsafe { map_kernel(start + at, phys - offset + at, Kind::Device)? };
     }
     Some(start + offset)
+}
+
+/// Pages of a kernel stack. The page below each stack is never mapped, because
+/// every block in the area ends with an empty page.
+pub const STACK_PAGES: usize = 4;
+
+pub struct KernelStack {
+    start: u64,
+    pages: usize,
+}
+
+impl KernelStack {
+    pub fn new(pages: usize) -> Option<Self> {
+        Some(Self { start: map_block(pages)?, pages })
+    }
+
+    pub fn top(&self) -> u64 {
+        self.start + self.pages as u64 * PAGE_SIZE
+    }
+}
+
+impl Drop for KernelStack {
+    fn drop(&mut self) {
+        // SAFETY: the block came from `map_block`. The scheduler only drops the
+        // stack of a thread after it has left it for good.
+        unsafe { unmap_block(self.start, self.pages, self.pages) };
+    }
+}
+
+/// Makes tables for starting processors: the kernel's own mappings and the page
+/// with the start code at its physical address. They stay for good.
+pub fn start_tables(code: u64) -> Option<u64> {
+    let root = allocate_table()?;
+    // A starting processor can only load tables from below 4 GB.
+    if root >= 1 << 32 {
+        free_frame(root);
+        return None;
+    }
+    // SAFETY: the table is new and nobody else uses it. The code page is only
+    // read and executed through this mapping.
+    unsafe {
+        paging::copy_kernel_half(root);
+        paging::map(root, code, code, Kind::Code, allocate_table)?;
+    }
+    Some(root)
 }
 
 pub struct Usage {

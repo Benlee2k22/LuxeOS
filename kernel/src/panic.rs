@@ -2,16 +2,18 @@
 
 use core::fmt;
 use core::panic::PanicInfo;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use luxe_graphics::{Rect, palette};
 
-use crate::arch::{cpu, interrupts};
+use crate::arch::{apic, clock, cpu, interrupts, percpu};
 use crate::display::DISPLAY;
 use crate::serial::SERIAL;
 use crate::{VERSION, line, log};
 
 static STOPPING: AtomicBool = AtomicBool::new(false);
+/// Other processors that have stopped.
+static STOPPED: AtomicUsize = AtomicUsize::new(0);
 
 #[panic_handler]
 fn panic(info: &PanicInfo) -> ! {
@@ -21,6 +23,17 @@ fn panic(info: &PanicInfo) -> ! {
         None => line!("unknown location"),
     };
     stop(&message, &place, || {})
+}
+
+/// Whether some processor has stopped the system.
+pub fn is_stopping() -> bool {
+    STOPPING.load(Ordering::SeqCst)
+}
+
+/// Stops a processor because another one reports an error.
+pub fn stop_quietly() -> ! {
+    STOPPED.fetch_add(1, Ordering::SeqCst);
+    cpu::halt_forever()
 }
 
 /// Adds a line to the report in the kernel log.
@@ -34,10 +47,18 @@ pub fn stop(reason: &str, place: &str, details: impl FnOnce()) -> ! {
     interrupts::disable();
     // A second error means the report itself failed. Stop at once.
     if STOPPING.swap(true, Ordering::SeqCst) {
-        cpu::halt_forever();
+        stop_quietly();
     }
-    // SAFETY: only one processor runs in this phase, and the code that held the
-    // locks led here and never continues.
+    // Wait until the others stand still. One that stops later could take a
+    // lock with it. The limit is for processors that do not react any more.
+    let others = percpu::all().count().saturating_sub(1);
+    apic::stop_others();
+    let start = clock::ticks();
+    while STOPPED.load(Ordering::SeqCst) < others && clock::ticks() - start < 1_000_000_000 {
+        core::hint::spin_loop();
+    }
+    // SAFETY: the other processors stop, and the code on this one never
+    // continues.
     unsafe {
         SERIAL.force_unlock();
         DISPLAY.force_unlock();

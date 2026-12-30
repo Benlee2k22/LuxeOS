@@ -5,9 +5,9 @@ A phase is done when its features work in a real boot and the tests pass.
 | Phase | Subject | Status |
 |---|---|---|
 | 1 | Bootable foundation | Done |
-| 2 | Kernel and memory | Done, waiting for review |
-| 3 | Multitasking | Next |
-| 4 | Storage | Planned |
+| 2 | Kernel and memory | Done |
+| 3 | Multitasking | Done, waiting for review |
+| 4 | Storage | Next |
 | 5 | Command line | Planned |
 | 6 | Graphics engine | Planned |
 | 7 | Desktop environment | Planned |
@@ -47,14 +47,21 @@ A phase is done when its features work in a real boot and the tests pass.
 
 ## Phase 3: multitasking
 
-In this order:
+- [x] Kernel threads and switching between them
+- [x] Scheduler with priorities and time slices
+- [x] All processor cores in use
+- [x] Separate address spaces and user mode
+- [x] System calls
+- [x] Loading programs, with memory allocated on first use
+- [x] Programs with several threads
+- [x] A faulty program is stopped without harm to the rest
 
-1. Kernel threads and switching between them
-2. Scheduler with priorities and time slices
-3. Starting the other processors
-4. Separate address spaces and user mode
-5. System calls
-6. Loading programs
-7. Stopping a faulty program without stopping the system
+## Phase 4: storage
+
+1. A common interface for block devices
+2. Drivers for AHCI (SATA, used by VirtualBox), virtio and NVMe disks
+3. A virtual filesystem
+4. FAT32, reading and writing
+5. System calls for files, and programs loaded from files
 
 Later phases follow the project brief and get a detailed list when they start.

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.0.3 (30 December 2026)
+
+- Programs run in user mode, each with its own memory
+- Scheduler with priorities, on all processor cores
+- 11 system calls and a software kit for writing programs in Rust
+- Programs: clock, primes, crash and check
+- Commands to start and stop programs
+- Start-up checks for multitasking and isolation
+
 ## 0.0.2 (30 December 2026)
 
 - Processor faults are reported on the screen and in the log

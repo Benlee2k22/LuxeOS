@@ -26,9 +26,10 @@ impl Drop for Running {
 /// The kernel writes this when start-up is over.
 const READY: &str = "waiting for events";
 
-type Actions = fn(&mut Qmp) -> Result<()>;
+/// Receives the control connection and the path of the serial log.
+type Actions = fn(&mut Qmp, &Path) -> Result<()>;
 
-fn no_actions(_: &mut Qmp) -> Result<()> {
+fn no_actions(_: &mut Qmp, _: &Path) -> Result<()> {
     Ok(())
 }
 
@@ -98,7 +99,7 @@ pub fn run() -> Result<()> {
     // A damaged kernel must give a clear message, not a crash.
     let damaged = output()?.join("damaged-kernel.img");
     let bootloader = std::fs::read(bootloader_path())?;
-    image::create(&damaged, &bootloader, b"not a kernel")?;
+    image::create(&damaged, &bootloader, b"not a kernel", b"")?;
     boot(
         "damaged-kernel",
         &Machine::default(),
@@ -115,8 +116,8 @@ fn check_boot(machine: &Machine, report: &Report) -> Result<()> {
     let expect = |text: &str| {
         if report.log.contains(text) { Ok(()) } else { Err(format!("'{text}' is missing")) }
     };
-    expect("BOOT COMPLETE: 11 of 11 steps passed")?;
-    expect(&format!("acpi: {} logical processors", machine.cpus))?;
+    expect("BOOT COMPLETE: 14 of 14 steps passed")?;
+    expect(&format!("Cores: {0} of {0} running", machine.cpus))?;
     let (width, height) = machine.size;
     expect(&format!("Display: {width} × {height}"))?;
 
@@ -147,25 +148,66 @@ fn check_boot(machine: &Machine, report: &Report) -> Result<()> {
     Ok(())
 }
 
-/// Types on the virtual keyboard and checks what the kernel received. Then
-/// leaves the machine alone and checks that it really sleeps.
+/// Types a line on the virtual keyboard. `|` stands for Enter.
+fn type_text(qmp: &mut Qmp, text: &str) -> Result<()> {
+    for c in text.chars() {
+        let keys = match c {
+            ' ' => "spc".into(),
+            '|' => "ret".into(),
+            '£' => "shift-3".into(),
+            '<' => "backspace".into(),
+            c if c.is_ascii_uppercase() => format!("shift-{}", c.to_ascii_lowercase()),
+            c => c.to_string(),
+        };
+        qmp.console(&format!("sendkey {keys} 20"))?;
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+fn wait_for_text(log: &Path, text: &str) -> Result<()> {
+    let started = Instant::now();
+    while !String::from_utf8_lossy(&std::fs::read(log)?).contains(text) {
+        if started.elapsed() > TIMEOUT {
+            return Err(format!("'{text}' did not appear in the log").into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+/// Types commands and checks that programs run, crash alone and can be stopped.
+/// Then leaves the machine alone and checks that it really sleeps.
 fn check_input() -> Result<()> {
     let disk = build_image(&["input-test"])?;
-    let actions: Actions = |qmp| {
-        for keys in ["shift-l", "u", "x", "e", "spc", "shift-3", "2", "3", "backspace", "ret"] {
-            qmp.console(&format!("sendkey {keys} 20"))?;
-            std::thread::sleep(Duration::from_millis(60));
+    let actions: Actions = |qmp, log| {
+        type_text(qmp, "Luxe £23<|")?;
+        wait_for_text(log, "input: Luxe £2\r\n")?;
+        // The primes below one billion, counted on all processors, while other
+        // programs crash.
+        type_text(qmp, "primes|")?;
+        for rule in [0, 2, 5, 8] {
+            type_text(qmp, &format!("crash {rule}|"))?;
         }
-        for keys in ["shift-h", "e", "l", "l", "o"] {
-            qmp.console(&format!("sendkey {keys} 20"))?;
-            std::thread::sleep(Duration::from_millis(60));
-        }
-        std::thread::sleep(Duration::from_secs(8));
+        wait_for_text(log, "output of primes: 50,847,534 primes in")?;
+        type_text(qmp, "stop clock|")?;
+        wait_for_text(log, "(clock): Some(Stopped)")?;
+        type_text(qmp, "clock|check 7|")?;
+        wait_for_text(log, "output of check: All checks passed\r\n[info]")?;
+        std::thread::sleep(Duration::from_secs(4));
         Ok(())
     };
     let report = boot("input", &Machine::default(), &disk, READY, actions)?;
-    if !report.log.contains("input: Luxe £2\r\n") {
-        return Err(format!("input: the typed text did not arrive\n\n{}", report.log).into());
+    for text in [
+        "page fault writing to address 0x8: nothing is there",
+        "page fault writing to address 0xffff800000100000: not allowed",
+        "general protection fault",
+        "page fault writing to address 0x7ffff",
+    ] {
+        // The start-up checks cause each of these as well.
+        if report.log.matches(text).count() < 2 {
+            return Err(format!("input: '{text}' is missing\n\n{}", report.log).into());
+        }
     }
 
     // The last lines cover seconds in which nothing happened.
@@ -174,11 +216,13 @@ fn check_input() -> Result<()> {
     let numbers: Vec<u64> =
         line.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
     let [passed, asleep, wake_ups] = numbers[..] else { return Err("bad idle line".into()) };
-    if asleep * 100 < passed * 95 || wake_ups > 2 {
+    if asleep * 100 < passed * 99 || wake_ups > 10 {
         return Err(format!("input: the kernel does not sleep properly: {line}").into());
     }
     println!("passed: input");
-    println!("        {}", line.trim_start_matches("[info] "));
+    for line in report.log.lines().filter(|line| line.contains("primes in")).chain([line]) {
+        println!("        {}", line.trim_start_matches("[info] "));
+    }
     Ok(())
 }
 
@@ -235,7 +279,7 @@ fn boot(
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    actions(&mut qmp)?;
+    actions(&mut qmp, &log_path)?;
     // Let the last instructions run, so the processor reaches its halt state.
     std::thread::sleep(Duration::from_millis(500));
 

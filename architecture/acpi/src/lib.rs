@@ -25,6 +25,7 @@ pub enum AcpiError {
 }
 
 pub const MAX_IO_APICS: usize = 8;
+pub const MAX_PROCESSORS: usize = 64;
 /// The old PC interrupt lines.
 pub const LEGACY_LINES: usize = 16;
 
@@ -33,6 +34,8 @@ pub const LEGACY_LINES: usize = 16;
 pub struct InterruptModel {
     /// Logical processors that are ready for use.
     pub processors: u32,
+    /// The APIC numbers of the first of them.
+    pub apic_ids: [u32; MAX_PROCESSORS],
     /// Physical address of the registers of each processor's local APIC.
     pub local_apic: u64,
     pub io_apics: [Option<IoApic>; MAX_IO_APICS],
@@ -131,6 +134,7 @@ fn read_madt(madt: &[u8]) -> InterruptModel {
 
     let mut model = InterruptModel {
         processors: 0,
+        apic_ids: [0; MAX_PROCESSORS],
         local_apic: u32_at(madt, HEADER).map_or(0, u64::from),
         io_apics: [None; MAX_IO_APICS],
         // Unless the table says otherwise, a line goes to the input with its
@@ -151,10 +155,21 @@ fn read_madt(madt: &[u8]) -> InterruptModel {
     }
     return model;
 
+    fn add_processor(model: &mut InterruptModel, id: u32) {
+        if let Some(slot) = model.apic_ids.get_mut(model.processors as usize) {
+            *slot = id;
+        }
+        model.processors += 1;
+    }
+
     fn read_entry(model: &mut InterruptModel, kind: u8, entry: &[u8]) -> Option<()> {
         match kind {
-            LOCAL_APIC => model.processors += u32::from(u32_at(entry, 4)? & ENABLED != 0),
-            LOCAL_X2APIC => model.processors += u32::from(u32_at(entry, 8)? & ENABLED != 0),
+            LOCAL_APIC if u32_at(entry, 4)? & ENABLED != 0 => {
+                add_processor(model, u32::from(*entry.get(3)?));
+            }
+            LOCAL_X2APIC if u32_at(entry, 8)? & ENABLED != 0 => {
+                add_processor(model, u32_at(entry, 4)?);
+            }
             LOCAL_APIC_ADDRESS => model.local_apic = u64_at(entry, 4)?,
             IO_APIC => {
                 let slot = model.io_apics.iter_mut().find(|slot| slot.is_none())?;
@@ -221,7 +236,7 @@ mod tests {
         madt.extend([0, 8, 1, 1, 0, 0, 0, 0]);
         madt.extend([1, 12, 0, 0, 0, 0, 0xc0, 0xfe, 24, 0, 0, 0]);
         madt.extend([2, 10, 0, 9, 21, 0, 0, 0, 15, 0]);
-        madt.extend([9, 16, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
+        madt.extend([9, 16, 0, 0, 5, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
         put(0x300, make_table(b"APIC", &madt));
         Memory(memory)
     }
@@ -230,6 +245,7 @@ mod tests {
     fn reads_processors_and_interrupt_lines() {
         let found = interrupt_model(&sample(), 0x10).unwrap();
         assert_eq!(found.processors, 2);
+        assert_eq!(found.apic_ids[..3], [0, 5, 0]);
         assert_eq!(found.io_apics[0], Some(IoApic { address: 0xfec0_0000, first_input: 24 }));
         assert_eq!(found.io_apics[1], None);
         assert_eq!(found.legacy[1], Line { input: 1, active_low: false, level_triggered: false });

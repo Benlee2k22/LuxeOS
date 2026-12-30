@@ -5,6 +5,64 @@ use core::arch::x86_64::__cpuid;
 
 use crate::text::Line;
 
+pub fn read_msr(register: u32) -> u64 {
+    let (low, high): (u32, u32);
+    // SAFETY: the kernel only names registers that exist on every x86_64
+    // processor, or that it has checked for. Reading them has no side effects.
+    unsafe {
+        asm!("rdmsr", in("ecx") register, out("eax") low, out("edx") high,
+            options(nomem, nostack, preserves_flags));
+    }
+    u64::from(high) << 32 | u64::from(low)
+}
+
+/// # Safety
+///
+/// The value must be valid for the register and must not break memory safety.
+pub unsafe fn write_msr(register: u32, value: u64) {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        asm!("wrmsr", in("ecx") register, in("eax") value as u32, in("edx") (value >> 32) as u32,
+            options(nostack, preserves_flags));
+    }
+}
+
+/// Puts the current processor into the mode the kernel expects.
+pub fn init() {
+    // PAT entry 4 is write-combining, as the bootloader set it on the first
+    // processor. All processors must agree on it.
+    const PAT: u32 = 0x277;
+    let pat = read_msr(PAT) & !(0xff << 32) | 1 << 32;
+
+    let (mut cr0, mut cr4): (u64, u64);
+    // SAFETY: reading control registers has no side effects.
+    unsafe {
+        asm!("mov {}, cr0", "mov {}, cr4", out(reg) cr0, out(reg) cr4,
+            options(nomem, nostack, preserves_flags));
+    }
+    // Floating point on, without emulation and without traps for lazy saving.
+    cr0 = cr0 & !(1 << 2 | 1 << 3) | 1 << 1 | 1 << 5;
+    // FXSAVE and SSE exceptions on. Off: AVX, whose registers the kernel does
+    // not save yet, and access to the FS and GS base from programs.
+    cr4 = cr4 & !(1 << 18 | 1 << 16) | 1 << 9 | 1 << 10;
+    if __cpuid(0).eax >= 7 {
+        let features = __cpuid(7);
+        // The kernel cannot run program code (SMEP), cannot touch program
+        // memory by accident (SMAP), and programs cannot read the addresses of
+        // kernel tables (UMIP).
+        cr4 |= u64::from(features.ebx >> 7 & 1) << 20;
+        cr4 |= u64::from(features.ebx >> 20 & 1) << 21;
+        cr4 |= u64::from(features.ecx >> 2 & 1) << 11;
+    }
+    // SAFETY: every bit was checked or exists on all x86_64 processors. The
+    // kernel never uses program addresses, so the protections change nothing
+    // for it.
+    unsafe {
+        write_msr(PAT, pat);
+        asm!("mov cr0, {}", "mov cr4, {}", in(reg) cr0, in(reg) cr4, options(nostack));
+    }
+}
+
 pub struct Cpu {
     vendor: [u8; 12],
     brand: [u8; 48],

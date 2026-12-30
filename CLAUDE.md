@@ -5,7 +5,7 @@ The owner works on Windows. Tagline: "More performance. Less noise."
 
 ## Status
 
-Phases 1 and 2 are complete at version 0.0.2. **Do not start Phase 3 until the
+Phases 1 to 3 are complete at version 0.0.3. **Do not start Phase 4 until the
 owner says so.** The task list for it is in ROADMAP.md.
 
 The owner tests in VirtualBox 7.2 on Windows (Ryzen 7 3700X). After each update,
@@ -43,12 +43,22 @@ that they only have to press Start. The machine must be off for that. Leave
 - The framebuffer is left out of the direct map. Use `FRAMEBUFFER_BASE`.
 - `SpinLock` turns interrupts off while held. Keep those sections short, and
   never sleep inside one.
-- Locks are always taken in this order: heap, kernel area, physical pages.
-- `paging::unmap` only flushes the current processor. This must change before a
-  second one runs.
+- Locks are always taken in this order: program memory or scheduler, heap, kernel
+  area, kernel tables, physical pages. The serial and display locks come last.
+- `percpu::this()` and every lock only work after `percpu::install`. A new
+  processor must not even free memory before that.
+- Removing a mapping takes three steps: `unmap`, `tlb::flush_everywhere`,
+  `take_unmapped`. Never reuse a page before the flush.
+- The top level of the kernel's page tables must not change after start-up,
+  because every program has a copy of it.
+- The kernel reaches program memory only through `AddressSpace`, never through a
+  program's pointer. SMAP turns a mistake into a fault, but not every machine
+  has it.
+- Changes to threads or processors need many boots, not one. Boot with 2 to 16
+  processors at least 100 times and look for anything but "14 of 14".
 - Interrupt handlers must not allocate memory or draw.
 - Never log typed text outside the `input-test` feature. It is private.
-- The first 1 MB of memory is kept free for starting other processors.
+- The first 1 MB of memory is only for starting other processors.
 - `xtask` finds text such as `BOOT COMPLETE` in the serial log. Keep these lines,
   or change `scripts/xtask/src/boot_test.rs` with them.
 

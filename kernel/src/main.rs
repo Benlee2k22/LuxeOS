@@ -9,20 +9,30 @@ mod display;
 mod log;
 mod memory;
 mod panic;
+mod process;
+mod sched;
 mod serial;
 mod session;
 mod start_screen;
 mod sync;
+mod syscalls;
 mod text;
 mod timer;
 
+use alloc::boxed::Box;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use luxe_acpi::InterruptModel;
+use luxe_boot_protocol::archive::Archive;
 use luxe_boot_protocol::{BOOT_MAGIC, BootInfo, MemorySummary, PROTOCOL_VERSION};
 use luxe_pci::{Category, Device};
 
-use arch::{apic, clock, cpu, gdt, interrupts, paging, pci, ps2};
+use arch::percpu::PerCpu;
+use arch::{apic, clock, cpu, gdt, interrupts, paging, pci, percpu, ps2, smp, syscall};
+use process::{Ending, Process};
+use sched::Priority;
+use session::Session;
 use start_screen::{Detail, StartScreen, Step};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -40,11 +50,16 @@ unsafe extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
     let serial = serial::init();
     kinfo!("Luxe Kernel {VERSION} (x86_64)");
     // SAFETY: this is the first processor at the start of the kernel, with
-    // interrupts disabled. Both are called only here, in this order.
-    unsafe {
-        gdt::init();
+    // interrupts disabled. All of this happens only here, in this order.
+    let task_state = unsafe {
+        let segments = gdt::prepare_first();
+        let task_state = segments.state;
+        gdt::load(segments);
         interrupts::init();
-    }
+        interrupts::load();
+        cpu::init();
+        task_state
+    };
 
     assert!(info.magic == BOOT_MAGIC, "started without valid boot information");
     assert!(
@@ -83,18 +98,54 @@ unsafe extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
 
     let interrupts = start_interrupts(info, &mut screen);
     let timer = start_timer(info, kernel_start, interrupts.is_some(), &mut screen);
-    start_keyboard(interrupts.as_ref(), &mut screen);
+    let (Some(model), true) = (interrupts, timer) else {
+        kwarn!("no interrupts or no timer, so the kernel stops here");
+        cpu::halt_forever();
+    };
+
+    // From here on the kernel runs in threads. This one becomes the idle thread
+    // of the first processor, and another continues the start-up.
+    let data = Box::leak(Box::new(PerCpu::new(0, apic::local_id(), task_state)));
+    // SAFETY: this is the only call on this processor and for this data. It is
+    // still the boot stack, and no thread exists yet.
+    unsafe {
+        percpu::install(data);
+        syscall::init();
+        sched::init();
+    }
+    sched::spawn("main", Priority::High, move || finish_start(info, screen, model, memory));
+    sched::run_idle()
+}
+
+/// The rest of the start-up, which needs threads.
+fn finish_start(
+    info: &'static BootInfo,
+    mut screen: StartScreen,
+    model: InterruptModel,
+    memory: Memory,
+) {
+    start_keyboard(&model, &mut screen);
     find_devices(&mut screen);
+    start_processors(info, &model, &mut screen);
+
+    // SAFETY: the archive comes from the bootloader, lies in the direct map and
+    // is never written again.
+    let programs = unsafe {
+        core::slice::from_raw_parts(info.programs as *const u8, info.programs_size as usize)
+    };
+    let programs = Archive::parse(programs);
+    check_programs(programs.as_ref(), &mut screen);
+    check_isolation(programs.as_ref(), &mut screen);
 
     let ready = timer::now();
-    if ready > 0 {
-        kinfo!("timing: kernel {ready} us");
-        let text = line!("Kernel ready in {}.{} ms", ready / 1000, ready % 1000 / 100);
-        screen.ready(&text);
-    } else {
-        screen.ready("Kernel ready");
-    }
+    kinfo!("timing: kernel {ready} us");
     kinfo!("BOOT COMPLETE: {} of {} steps passed", screen.passed(), Step::ALL.len());
+    let failed = Step::ALL.len() - screen.passed();
+    if failed == 0 {
+        screen.ready(&line!("All checks passed in {}.{} ms", ready / 1000, ready % 1000 / 100));
+    } else {
+        screen.ready(&line!("{failed} checks failed. See the kernel log"));
+    }
 
     if cfg!(feature = "panic-test") {
         panic!("requested by the panic-test feature");
@@ -107,12 +158,98 @@ unsafe extern "sysv64" fn _start(info: &'static BootInfo) -> ! {
         kinfo!("{}", use_up_stack(0));
     }
 
-    if !timer {
-        kwarn!("no timer, so the kernel stops here");
-        cpu::halt_forever();
-    }
+    let Some(programs) = programs else {
+        kwarn!("no programs, so there is nothing more to do");
+        return;
+    };
     kinfo!("waiting for events");
-    session::run(screen, memory.reserved, memory.free)
+    let session =
+        Session { screen, programs, reserved: memory.reserved, free_at_start: memory.free };
+    session.run();
+}
+
+fn start_processors(info: &BootInfo, model: &InterruptModel, screen: &mut StartScreen) {
+    // SAFETY: this is the only call, from a thread, with the bootloader's map.
+    let running = unsafe { smp::start_all(model, memory::boot_regions(info)) };
+    let found = model.processors as usize;
+    let text = line!("{running} of {found} running");
+    if running == found.min(percpu::MAX) {
+        screen.done(Step::Cores, &text);
+    } else {
+        screen.failed(Step::Cores, &text);
+    }
+    screen.detail(Detail::Cores, &line!("{running} of {found} in use"));
+}
+
+/// Waits for a program to end, for two seconds at most.
+fn wait_for(process: &Process) -> Option<Ending> {
+    let limit = timer::now() + 2_000_000;
+    loop {
+        if let Some(ending) = process.ending() {
+            return Some(ending);
+        }
+        if timer::now() > limit {
+            process.stop(Ending::Stopped);
+            return None;
+        }
+        sched::sleep(200);
+    }
+}
+
+/// Runs several copies of a program that tests the kernel from its side.
+fn check_programs(programs: Option<&Archive>, screen: &mut StartScreen) {
+    const COPIES: u64 = 4;
+    let Some(file) = programs.and_then(|p| p.find("check")) else {
+        return screen.failed(Step::Programs, "Not found on the disk");
+    };
+    let copies: Vec<_> =
+        (1..=COPIES).filter_map(|value| Process::start("check", file, value).ok()).collect();
+    let good = copies.iter().filter(|p| wait_for(p) == Some(Ending::Finished(0))).count();
+    if good as u64 == COPIES {
+        screen.done(Step::Programs, &line!("{good} copies ran side by side"));
+    } else {
+        for process in copies {
+            kwarn!("check: {:?}, {}", process.ending(), process.output());
+        }
+        screen.failed(Step::Programs, &line!("Only {good} of {COPIES} copies passed"));
+    }
+}
+
+/// Runs a program that breaks one rule after another. Each time the kernel must
+/// end it, and all memory must come back.
+fn check_isolation(programs: Option<&Archive>, screen: &mut StartScreen) {
+    const RULES: u64 = 13;
+    let Some(file) = programs.and_then(|p| p.find("crash")) else {
+        return screen.failed(Step::Isolation, "Not found on the disk");
+    };
+    let mut stopped = 0;
+    let mut free = 0;
+    for rule in 0..RULES {
+        let Ok(process) = Process::start("crash", file, rule) else { break };
+        match wait_for(&process) {
+            Some(Ending::Fault(_)) => stopped += 1,
+            other => kwarn!("crash {rule}: {other:?}, {}", process.output()),
+        }
+        // The last thread lets go of the program a moment after its end, and
+        // then the cleaner frees both.
+        let limit = timer::now() + 1_000_000;
+        let gone = || Arc::strong_count(&process) == 1 && sched::is_clean();
+        while !gone() && timer::now() < limit {
+            sched::sleep(200);
+        }
+        drop(process);
+        // The first rounds may still add memory that stays, such as slabs.
+        if rule == 3 {
+            free = memory::usage().free;
+        }
+    }
+    let lost = free.saturating_sub(memory::usage().free);
+    kinfo!("isolation: {stopped} of {RULES} stopped, {lost} bytes of memory not returned");
+    if stopped == RULES && lost == 0 {
+        screen.done(Step::Isolation, &line!("{stopped} forbidden actions stopped"));
+    } else {
+        screen.failed(Step::Isolation, &line!("{stopped} of {RULES} stopped, {lost} bytes lost"));
+    }
 }
 
 /// Calls itself until the stack is full. The limit is never reached.
@@ -149,7 +286,7 @@ fn start_memory(info: &BootInfo, screen: &mut StartScreen) -> Memory {
         audit.small_pages,
         audit.large_pages
     );
-    screen.done(Step::Protection, "No memory is both writable and executable");
+    screen.done(Step::Protection, "Memory is writable or executable, never both");
 
     // SAFETY: the array comes from the bootloader, lies in the direct map and
     // is never written again.
@@ -193,9 +330,6 @@ fn start_interrupts(info: &BootInfo, screen: &mut StartScreen) -> Option<Interru
         }
     };
     kinfo!("acpi: {} logical processors", model.processors);
-    let plural = if model.processors == 1 { "" } else { "s" };
-    screen
-        .detail(Detail::Cores, &line!("{} logical processor{plural}, 1 in use", model.processors));
 
     let inputs = apic::init(&model).and_then(|()| apic::mask_all(&model));
     let Some(inputs) = inputs else {
@@ -238,11 +372,8 @@ fn start_timer(
     true
 }
 
-fn start_keyboard(model: Option<&InterruptModel>, screen: &mut StartScreen) {
+fn start_keyboard(model: &InterruptModel, screen: &mut StartScreen) {
     const KEYBOARD_LINE: usize = 1;
-    let Some(model) = model else {
-        return screen.failed(Step::Keyboard, "Needs interrupts");
-    };
     if ps2::init().is_none() {
         return screen.failed(Step::Keyboard, "No PS/2 keyboard found");
     }

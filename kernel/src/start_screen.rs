@@ -1,5 +1,5 @@
-//! The start screen: progress while the kernel starts, then live figures and a
-//! line to try the keyboard.
+//! The start screen: progress while the kernel starts, then live figures, the
+//! list of programs and a line for commands.
 //!
 //! Each step appears when the work behind it has finished. Nothing is delayed
 //! or shown ahead of time.
@@ -22,10 +22,13 @@ pub enum Step {
     Timer,
     Keyboard,
     Devices,
+    Cores,
+    Programs,
+    Isolation,
 }
 
 impl Step {
-    pub const ALL: [(Step, &'static str); 11] = [
+    pub const ALL: [(Step, &'static str); 14] = [
         (Step::Log, "Kernel log"),
         (Step::Exceptions, "Fault reports"),
         (Step::Display, "Display"),
@@ -37,6 +40,9 @@ impl Step {
         (Step::Timer, "Timer"),
         (Step::Keyboard, "Keyboard"),
         (Step::Devices, "Devices"),
+        (Step::Cores, "Cores"),
+        (Step::Programs, "Programs"),
+        (Step::Isolation, "Isolation"),
     ];
 
     fn name(self) -> &'static str {
@@ -55,6 +61,7 @@ pub enum Detail {
     Platform,
     MemoryUse,
     ProcessorUse,
+    Running,
     Uptime,
 }
 
@@ -70,10 +77,25 @@ impl Detail {
             Self::Platform => "Platform",
             Self::MemoryUse => "Memory use",
             Self::ProcessorUse => "Processor use",
+            Self::Running => "Running",
             Self::Uptime => "Running for",
         }
     }
 }
+
+/// The square in front of a line.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mark {
+    /// Filled: works.
+    Active,
+    /// Grey: over, without a problem.
+    Quiet,
+    /// Outline: something went wrong.
+    Failed,
+}
+
+/// As many programs as fit on the screen.
+pub const PROGRAM_ROWS: usize = 12;
 
 /// Positions in pixels, already multiplied by the display scale.
 struct Layout {
@@ -88,6 +110,7 @@ struct Layout {
     footer: i32,
 }
 
+const HINT: &str = "Type primes, crash or check and press Enter. To end one: stop primes";
 const ROW: i32 = 28;
 const LABEL: i32 = 120;
 const GAP: i32 = 48;
@@ -153,20 +176,8 @@ impl StartScreen {
         let Some(display) = guard.as_mut() else { return };
         let layout = Layout::new(display);
         let s = layout.scale;
-        let y = layout.rows + step as i32 * ROW * s;
-
-        // Filled square: done. Outline: failed.
-        let mark = Rect::new(layout.left, y - 9 * s, 8 * s, 8 * s);
-        let color = if ok { palette::ELECTRIC_PURPLE } else { palette::PLATINUM_WHITE };
-        display.surface.fill(mark, color);
-        if !ok {
-            let hole = Rect::new(mark.x + s, mark.y + s, mark.width - 2 * s, mark.height - 2 * s);
-            display.surface.fill(hole, palette::MIDNIGHT_BLACK);
-        }
-        display.present(mark);
-        let x = layout.left + INDENT * s;
-        let width = layout.column_width() - INDENT * s;
-        draw_row(display, (x, y), width, step.name(), note);
+        let mark = if ok { Mark::Active } else { Mark::Failed };
+        draw_marked_row(display, step as i32, mark, step.name(), note);
 
         // The rule fills up as steps finish.
         let filled = layout.width * self.finished as i32 / Step::ALL.len() as i32;
@@ -190,6 +201,25 @@ impl StartScreen {
         draw_row(display, at, layout.column_width(), detail.name(), value);
     }
 
+    /// Replaces the start-up steps with an empty list of programs.
+    pub fn show_programs(&mut self) {
+        let mut guard = DISPLAY.lock();
+        let Some(display) = guard.as_mut() else { return };
+        let layout = Layout::new(display);
+        let s = layout.scale;
+        let top = layout.rule + 24 * s;
+        let area = Rect::new(layout.left, top, layout.column_width(), layout.footer - 20 * s - top);
+        display.surface.fill(area, palette::MIDNIGHT_BLACK);
+        draw_heading(display, layout.left, "Programs");
+        display.present(area);
+    }
+
+    pub fn program(&mut self, row: usize, mark: Mark, name: &str, text: &str) {
+        let mut guard = DISPLAY.lock();
+        let Some(display) = guard.as_mut() else { return };
+        draw_marked_row(display, row as i32, mark, name, text);
+    }
+
     pub fn ready(&mut self, text: &str) {
         let mut guard = DISPLAY.lock();
         let Some(display) = guard.as_mut() else { return };
@@ -200,8 +230,8 @@ impl StartScreen {
         display.present(Rect::new(x, layout.footer - height / 2, layout.width, height));
     }
 
-    /// Shows the text typed so far, or a hint if there is none.
-    pub fn input(&mut self, text: &str) {
+    /// Shows the text typed so far. If there is none, shows `answer` or a hint.
+    pub fn input(&mut self, text: &str, answer: &str) {
         let mut guard = DISPLAY.lock();
         let Some(display) = guard.as_mut() else { return };
         let layout = Layout::new(display);
@@ -233,7 +263,7 @@ impl StartScreen {
                 end + 10 * s,
                 layout.input,
                 palette::SECONDARY_TEXT,
-                "Type something to try the keyboard. Enter clears the line.",
+                if answer.is_empty() { HINT } else { answer },
             );
         }
         display.present(area);
@@ -260,10 +290,8 @@ fn draw_frame(display: &mut Display) {
 
     let rule = Rect::new(layout.left, layout.rule, layout.width, 2 * s);
     display.surface.fill(rule, palette::SURFACE_GREY);
-    let heading = layout.rule + 44 * s;
-    for (x, title) in [(layout.left, "Kernel start-up"), (layout.second_column, "This computer")] {
-        display.surface.text(&display.fonts.strong, x, heading, palette::PLATINUM_WHITE, title);
-    }
+    draw_heading(display, layout.left, "Kernel start-up");
+    draw_heading(display, layout.second_column, "This computer");
 
     display.surface.text(
         &display.fonts.body,
@@ -273,6 +301,32 @@ fn draw_frame(display: &mut Display) {
         &line!("Version {VERSION}"),
     );
     display.present(bounds);
+}
+
+fn draw_heading(display: &mut Display, x: i32, text: &str) {
+    let y = Layout::new(display).rule + 44 * display.scale;
+    display.surface.text(&display.fonts.strong, x, y, palette::PLATINUM_WHITE, text);
+}
+
+/// Draws a line in the left column with a square in front.
+fn draw_marked_row(display: &mut Display, row: i32, mark: Mark, label: &str, value: &str) {
+    let layout = Layout::new(display);
+    let s = layout.scale;
+    let y = layout.rows + row * ROW * s;
+    let square = Rect::new(layout.left, y - 9 * s, 8 * s, 8 * s);
+    let color = match mark {
+        Mark::Active => palette::ELECTRIC_PURPLE,
+        Mark::Quiet => palette::SURFACE_GREY,
+        Mark::Failed => palette::PLATINUM_WHITE,
+    };
+    display.surface.fill(square, color);
+    if mark == Mark::Failed {
+        let hole = Rect::new(square.x + s, square.y + s, 6 * s, 6 * s);
+        display.surface.fill(hole, palette::MIDNIGHT_BLACK);
+    }
+    display.present(square);
+    let width = layout.column_width() - INDENT * s;
+    draw_row(display, (layout.left + INDENT * s, y), width, label, value);
 }
 
 fn draw_row(display: &mut Display, (x, y): (i32, i32), width: i32, label: &str, value: &str) {

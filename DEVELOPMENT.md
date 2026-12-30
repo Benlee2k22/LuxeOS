@@ -38,9 +38,27 @@ and a screenshot. For each machine it confirms that:
 The machines cover 128 MB to 6 GB of memory, 1 to 4 processors, two chipsets,
 virtio, IDE, SATA and NVMe disks, and 1024×768 to 2880×1800 pixels.
 
-More tests type on the virtual keyboard and compare the text, check that the
-kernel sleeps when idle, and cause three fatal errors on purpose. One checks the
+More tests type commands on the virtual keyboard, run and stop programs, let some
+of them crash, check that the kernel sleeps when idle, and cause three fatal errors on purpose. One checks the
 message for a damaged kernel. Logs and screenshots are in `build/`.
+
+## Writing a program
+
+Add a file to `userspace/programs/src/bin` and its name to `PROGRAMS` in
+`scripts/xtask/src/main.rs`:
+
+```rust
+#![no_std]
+#![no_main]
+
+luxe_sdk::program!(main);
+
+fn main(_value: u64) {
+    luxe_sdk::print!("Hello from Luxe OS");
+}
+```
+
+`sdk/src/lib.rs` lists what programs can do.
 
 ## Rules
 

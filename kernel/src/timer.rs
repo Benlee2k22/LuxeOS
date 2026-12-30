@@ -1,21 +1,18 @@
-//! Time since start-up, timed wake-ups and the idle state.
+//! Time since start-up and timed wake-ups.
 //!
 //! There is no regular tick. The timer is set for the next moment something
-//! has to happen, and the processor sleeps until then.
+//! has to happen, and the scheduler lets the processor sleep until then.
 
 use core::sync::atomic::{AtomicU64, Ordering};
 
+use crate::arch::apic;
 use crate::arch::clock::{self, Speed};
-use crate::arch::{apic, interrupts};
 
 static START: AtomicU64 = AtomicU64::new(0);
 static TICKS_PER_SECOND: AtomicU64 = AtomicU64::new(0);
 static TIMER_PER_SECOND: AtomicU64 = AtomicU64::new(0);
 
 static INTERRUPTS: AtomicU64 = AtomicU64::new(0);
-/// Time stamp counts spent asleep.
-static ASLEEP: AtomicU64 = AtomicU64::new(0);
-static WAKE_UPS: AtomicU64 = AtomicU64::new(0);
 
 pub fn init(start: u64, speed: Speed) {
     START.store(start, Ordering::Relaxed);
@@ -38,47 +35,21 @@ pub fn now() -> u64 {
     micros(clock::ticks().saturating_sub(START.load(Ordering::Relaxed)))
 }
 
-/// Sets the timer for `at`, replacing any earlier setting.
-fn wake_at(at: u64) {
+/// Sets the timer of this processor for `at`, replacing any earlier setting.
+pub fn wake_at(at: u64) {
     let wait = u128::from(at.saturating_sub(now()));
     let count = wait * u128::from(TIMER_PER_SECOND.load(Ordering::Relaxed)) / 1_000_000;
     // The two clocks differ slightly. Waking a little late saves a second
     // wake-up for the rest of the time.
     let count = count + count / 1000;
     // At least 1, because 0 would stop the timer. Very long waits end early,
-    // and the caller then simply sleeps again.
+    // and the scheduler then simply sets it again.
     apic::set_timer(count.clamp(1, u128::from(u32::MAX)) as u32);
 }
 
-/// Sleeps until `at` or until another interrupt. Returns at once if `ready`
-/// says that there is work.
-pub fn sleep_until(at: u64, ready: impl FnOnce() -> bool) {
-    let were_on = interrupts::disable();
-    if !ready() {
-        wake_at(at);
-        let before = clock::ticks();
-        interrupts::sleep();
-        ASLEEP.fetch_add(clock::ticks().saturating_sub(before), Ordering::Relaxed);
-        WAKE_UPS.fetch_add(1, Ordering::Relaxed);
-    }
-    if were_on {
-        interrupts::enable();
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct IdleTime {
-    pub at: u64,
-    pub asleep: u64,
-    pub wake_ups: u64,
-}
-
-pub fn idle_time() -> IdleTime {
-    IdleTime {
-        at: now(),
-        asleep: micros(ASLEEP.load(Ordering::Relaxed)),
-        wake_ups: WAKE_UPS.load(Ordering::Relaxed),
-    }
+/// Turns the timer of this processor off.
+pub fn stop() {
+    apic::set_timer(0);
 }
 
 /// Waits for one real timer interrupt. Returns how late it was in

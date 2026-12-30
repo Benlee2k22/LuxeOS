@@ -5,11 +5,11 @@ More performance. Less noise.
 Luxe OS is a new operating system written in Rust, with its own kernel. It is
 not based on Linux, Windows or any other system.
 
-![The Luxe OS start screen in QEMU](docs/screenshots/phase-2-start.png)
+![The Luxe OS start screen in QEMU](docs/screenshots/phase-3-programs.png)
 
-**Version 0.0.2 has a working kernel core.** It manages memory, handles
-interrupts, reads the keyboard and sleeps when there is nothing to do. There are
-no programs, no storage and no desktop yet. See [ROADMAP.md](ROADMAP.md).
+**Version 0.0.3 runs programs.** Several run at once on all processor cores, each
+in its own protected memory. When one crashes, everything else goes on. There is
+no access to files and no desktop yet. See [ROADMAP.md](ROADMAP.md).
 
 ## Run it
 
@@ -32,6 +32,18 @@ cargo xtask run
 ```
 
 [DEVELOPMENT.md](DEVELOPMENT.md) covers building and testing.
+
+## Try it
+
+Type a program's name and press Enter:
+
+| Command | What it does |
+|---|---|
+| `primes` | Counts the primes below one billion on every core |
+| `crash 0` to `crash 12` | Breaks a rule on purpose and is stopped |
+| `check` | Tests the kernel from inside a program |
+| `clock` | Shows how long the system has been running |
+| `stop primes` | Ends a program |
 
 ## Documents
 

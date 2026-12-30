@@ -9,16 +9,21 @@
 | 3 | Not tested with QEMU on Windows. `run.cmd` and the Windows paths in `xtask` are written but have not been run. | Next session on Windows |
 | 4 | QEMU has only been tested with software emulation, not with KVM or WHPX. | When a machine with either is available |
 | 5 | The bootloader refuses firmware that uses 5-level paging. It shows a message. | Phase 11 |
-| 6 | Only one processor is used. The others stay where the firmware left them. | Phase 3 |
+| 6 | Programs cannot use AVX instructions. The kernel only saves the older SSE registers. | Phase 13 |
 | 7 | Secure Boot must be off, because the bootloader is not signed. | Phase 12 |
-| 8 | The x2APIC mode of the interrupt controller has not been tested, because no test machine offers it. | When one does |
+| 8 | No protection yet against processor flaws such as Meltdown and Spectre. Do not run programs you do not trust. | Phase 14, security review |
 | 9 | Text has no kerning. | Phase 6 |
 | 10 | Blocks above one page can use 1 GB of kernel addresses at most. | Phase 14, if it ever matters |
+| 11 | All cores share one queue of threads and one lock. That is fine for some 16 cores, but not for very many. | Phase 14 |
+| 12 | Freeing kernel stacks and program memory interrupts all cores. With more virtual cores than real ones, this gets slow. | Phase 14 |
 
 ## Fixed
 
 | Problem | Cause | Fix |
 |---|---|---|
+| About 1 in 5 starts failed with 8 or more cores (found by booting 100 times) | A core counted as running before it had joined the scheduler | It counts afterwards |
+| Rare reset while a core started | It waited for a lock before its own data was set up | It takes no lock until then |
+| Crash report stopped in the middle | Another core was stopped while it held the lock of the log | The report waits until the others have stopped |
 | Shift would have stayed on after the left Shift key was released (found by a unit test) | Its release code is also the keyboard's "ready" message, which was ignored | The code now counts as a key |
 | Processor faults reset the machine without a report | There were no exception handlers | Phase 2 added them |
 | `fsck.fat` reported damaged folders on the boot partition | The `fatfs` library stores long names for `.` and `..`, which the FAT specification does not allow | Replaced it with our own FAT32 writer |

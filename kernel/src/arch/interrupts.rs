@@ -1,19 +1,22 @@
-//! The interrupt table, exception reports and dispatch of device interrupts.
+//! The interrupt table, processor exceptions and dispatch of interrupts.
 
 use core::arch::{asm, global_asm};
 use core::cell::UnsafeCell;
 use core::mem::size_of;
 use core::sync::atomic::{AtomicU64, Ordering};
 
-use luxe_boot_protocol::{KERNEL_STACK_SIZE, KERNEL_STACK_TOP};
-
 use super::gdt::{FAULT_STACK, KERNEL_CODE, TablePointer};
-use super::{apic, ps2};
-use crate::{kinfo, line, panic, timer};
+use super::{apic, ps2, tlb};
+use crate::text::Line;
+use crate::{kinfo, line, panic, process, sched, timer};
 
 /// The first 32 vectors belong to the processor. The rest are ours.
 pub const TIMER: u8 = 0x30;
 pub const KEYBOARD: u8 = 0x31;
+/// From another processor: there may be a thread to run.
+pub const RESCHEDULE: u8 = 0x32;
+/// From another processor: forget old address translations.
+pub const FLUSH: u8 = 0x33;
 pub const APIC_ERROR: u8 = 0xfe;
 /// The low four bits must be set on old processors.
 pub const SPURIOUS: u8 = 0xff;
@@ -21,6 +24,7 @@ pub const SPURIOUS: u8 = 0xff;
 const BREAKPOINT: u64 = 3;
 const NON_MASKABLE: u64 = 2;
 const DOUBLE_FAULT: u64 = 8;
+const GENERAL_PROTECTION: u64 = 13;
 const PAGE_FAULT: u64 = 14;
 const MACHINE_CHECK: u64 = 18;
 
@@ -51,10 +55,18 @@ struct Frame {
     ss: u64,
 }
 
+impl Frame {
+    /// Whether a program was running, not the kernel.
+    fn in_program(&self) -> bool {
+        self.cs & 3 != 0
+    }
+}
+
 // One small entry point per vector. Each one leaves the same frame: vectors
 // without an error code push a zero in its place. The entries are 16 bytes
 // apart. The processor aligns the stack, and 22 pushed values keep it aligned
-// for the call.
+// for the call. When a program was running, `swapgs` brings in the kernel's
+// value of GS and takes it away again at the end.
 global_asm!(
     ".balign 16",
     "interrupt_entries:",
@@ -70,6 +82,10 @@ global_asm!(
     ".set vector, vector + 1",
     ".endr",
     "interrupt_common:",
+    "testb $3, 24(%rsp)",
+    "jz 1f",
+    "swapgs",
+    "1:",
     "pushq %rax",
     "pushq %rbx",
     "pushq %rcx",
@@ -103,6 +119,10 @@ global_asm!(
     "popq %rcx",
     "popq %rbx",
     "popq %rax",
+    "testb $3, 24(%rsp)",
+    "jz 2f",
+    "swapgs",
+    "2:",
     "addq $16, %rsp",
     "iretq",
     dispatch = sym dispatch,
@@ -120,11 +140,11 @@ static TABLE: Table = Table(UnsafeCell::new([[0; 2]; 256]));
 
 static BREAKPOINTS: AtomicU64 = AtomicU64::new(0);
 
-/// Installs the table, so that every processor exception is reported.
+/// Builds the table, so that every processor exception is reported.
 ///
 /// # Safety
 ///
-/// May be called once, after `gdt::init`, with interrupts disabled.
+/// May be called once, before `load`.
 pub unsafe fn init() {
     let table = TABLE.0.get();
     let entries = &raw const interrupt_entries as u64;
@@ -143,8 +163,16 @@ pub unsafe fn init() {
         // SAFETY: this is the only access before the table is loaded.
         unsafe { (*table)[vector as usize] = [low, entry >> 32] };
     }
+}
+
+/// Makes the current processor use the table.
+///
+/// # Safety
+///
+/// `init` must have run, and this processor must have loaded its segments.
+pub unsafe fn load() {
     let pointer =
-        TablePointer { limit: size_of::<[[u64; 2]; 256]>() as u16 - 1, base: table as u64 };
+        TablePointer { limit: size_of::<[[u64; 2]; 256]>() as u16 - 1, base: TABLE.0.get() as u64 };
     // SAFETY: the table is complete and never moves.
     unsafe { asm!("lidt [{}]", in(reg) &pointer, options(readonly, nostack, preserves_flags)) };
 }
@@ -182,21 +210,35 @@ pub fn sleep() {
 
 extern "sysv64" fn dispatch(frame: &Frame) {
     match frame.vector {
-        BREAKPOINT => {
+        BREAKPOINT if !frame.in_program() => {
             BREAKPOINTS.fetch_add(1, Ordering::Relaxed);
         }
-        0..32 => report_exception(frame),
+        // Another processor stopped the system and tells the rest to stop.
+        NON_MASKABLE if panic::is_stopping() => panic::stop_quietly(),
+        0..32 => on_exception(frame),
         vector => {
+            let mut reschedule = false;
             match vector as u8 {
-                TIMER => timer::on_interrupt(),
+                TIMER => {
+                    timer::on_interrupt();
+                    reschedule = true;
+                }
                 KEYBOARD => ps2::on_interrupt(),
+                RESCHEDULE => reschedule = true,
+                FLUSH => tlb::poll(),
                 APIC_ERROR => kinfo!("local APIC error {:#x}", apic::error_status()),
                 // Spurious interrupts must not be acknowledged.
                 SPURIOUS => return,
                 other => kinfo!("unexpected interrupt {other:#x}"),
             }
             apic::end_of_interrupt();
+            if reschedule {
+                sched::reschedule();
+            }
         }
+    }
+    if frame.in_program() {
+        process::end_if_stopped();
     }
 }
 
@@ -213,7 +255,7 @@ fn exception_name(vector: u64) -> &'static str {
         10 => "invalid task state",
         11 => "missing segment",
         12 => "stack segment fault",
-        13 => "general protection fault",
+        GENERAL_PROTECTION => "general protection fault",
         PAGE_FAULT => "page fault",
         16 => "floating point error",
         17 => "unaligned access",
@@ -223,17 +265,8 @@ fn exception_name(vector: u64) -> &'static str {
     }
 }
 
-/// Every exception in the kernel itself is a bug, so it ends in a report.
-fn report_exception(frame: &Frame) -> ! {
-    let address: u64;
-    // SAFETY: reading CR2 has no side effects.
-    unsafe { asm!("mov {}, cr2", out(reg) address, options(nomem, nostack, preserves_flags)) };
-
-    let stack_bottom = KERNEL_STACK_TOP - KERNEL_STACK_SIZE;
-    let below_stack = (stack_bottom - KERNEL_STACK_SIZE..stack_bottom).contains(&address);
-    let reason = match frame.vector {
-        // With no stack left, the processor cannot even report the page fault.
-        DOUBLE_FAULT if below_stack => line!("the kernel stack is full"),
+fn describe(frame: &Frame, address: u64) -> Line {
+    match frame.vector {
         PAGE_FAULT => {
             let action = match frame.error {
                 error if error & (1 << 4) != 0 => "running code at",
@@ -244,7 +277,43 @@ fn report_exception(frame: &Frame) -> ! {
             line!("page fault {action} address {address:#x}: {cause}")
         }
         vector => line!("{} (error code {:#x})", exception_name(vector), frame.error),
-    };
+    }
+}
+
+/// What a program did wrong, short enough for the list on the screen.
+fn describe_briefly(frame: &Frame, address: u64) -> Line {
+    match frame.vector {
+        PAGE_FAULT if frame.error & (1 << 4) != 0 => line!("ran code at {address:#x}"),
+        PAGE_FAULT if frame.error & (1 << 1) != 0 => line!("wrote to {address:#x}"),
+        PAGE_FAULT => line!("read from {address:#x}"),
+        GENERAL_PROTECTION => line!("forbidden instruction"),
+        vector => line!("{}", exception_name(vector)),
+    }
+}
+
+fn on_exception(frame: &Frame) {
+    let address: u64;
+    // SAFETY: reading CR2 has no side effects.
+    unsafe { asm!("mov {}, cr2", out(reg) address, options(nomem, nostack, preserves_flags)) };
+
+    // Hardware failures concern everyone, whoever was running.
+    let hardware = matches!(frame.vector, NON_MASKABLE | DOUBLE_FAULT | MACHINE_CHECK);
+    if frame.in_program() && !hardware {
+        enable();
+        let write = frame.error & (1 << 1) != 0;
+        let execute = frame.error & (1 << 4) != 0;
+        if frame.vector == PAGE_FAULT && process::provide_page(address, write, execute) {
+            disable();
+            return;
+        }
+        kinfo!("program fault: {} at {:#x}", &*describe(frame, address), frame.rip);
+        process::end_with_fault(&describe_briefly(frame, address));
+    }
+
+    // With no stack left, the processor cannot even report the page fault.
+    let stack_full = frame.vector == DOUBLE_FAULT && frame.rsp.abs_diff(address) < 8192;
+    let reason =
+        if stack_full { line!("the kernel stack is full") } else { describe(frame, address) };
     let place = line!("instruction at {:#x}", frame.rip);
     panic::stop(&reason, &place, || {
         let f = frame;
