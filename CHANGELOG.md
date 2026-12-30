@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `cargo xtask virtualbox` creates a disk and machine for VirtualBox
+
 ## 0.0.1 (30 December 2026)
 
 First bootable version.

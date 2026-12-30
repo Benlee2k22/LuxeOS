@@ -17,6 +17,7 @@ No nightly compiler is needed.
 |---|---|
 | `cargo xtask run` | Builds and starts Luxe OS in a window |
 | `cargo xtask build` | Creates `build/luxe-os.img` |
+| `cargo xtask virtualbox` | Creates a disk and machine in `build/virtualbox/`. Open `luxe-os.vbox` to use it |
 | `cargo xtask test` | Boots several virtual machines and checks each one |
 | `cargo xtask check` | Unit tests and linter, warnings are errors |
 | `cargo xtask fonts` | Renders the fonts again after a change |

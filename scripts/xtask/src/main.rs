@@ -9,6 +9,7 @@ mod fonts;
 mod image;
 mod qemu;
 mod qmp;
+mod virtualbox;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -18,11 +19,12 @@ pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HELP: &str = "\
 Usage: cargo xtask <command>
 
-  run      Build Luxe OS and start it in QEMU
-  build    Build the bootable disk image, build/luxe-os.img
-  test     Boot automatically, check the results and save screenshots
-  check    Run the unit tests and the linter
-  fonts    Rebuild the bitmap fonts in assets/fonts
+  run         Build Luxe OS and start it in QEMU
+  build       Build the bootable disk image, build/luxe-os.img
+  virtualbox  Build a disk and machine for VirtualBox
+  test        Boot automatically, check the results and save screenshots
+  check       Run the unit tests and the linter
+  fonts       Rebuild the bitmap fonts in assets/fonts
 
 Options for run:
   --memory <MB>      Memory for the virtual machine (default 512)
@@ -52,6 +54,7 @@ fn dispatch(arguments: &[String]) -> Result<()> {
             qemu::run_window(&machine, &build_image(&[])?)
         }
         "build" => build_image(&[]).map(|_| ()),
+        "virtualbox" => virtualbox::create(&build_image(&[])?).map(|_| ()),
         "test" => boot_test::run(),
         "check" => check(),
         "fonts" => fonts::generate(),

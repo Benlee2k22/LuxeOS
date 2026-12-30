@@ -13,6 +13,7 @@
 | 7 | Secure Boot must be off, because the bootloader is not signed. | Phase 12 |
 | 8 | The clock measurement waits about 15 ms in a loop. | Phase 2, timer interrupts |
 | 9 | Text has no kerning. | Phase 6 |
+| 10 | The VirtualBox disk is verified, but Luxe OS has not been started in VirtualBox yet. | Next test on Windows |
 
 ## Fixed
 
