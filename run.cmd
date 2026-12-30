@@ -1,0 +1,49 @@
+@echo off
+rem Starts Luxe OS in QEMU. With Rust installed it builds the current source
+rem first. Without Rust it starts the ready-made image in build\.
+setlocal
+cd /d "%~dp0"
+
+set "QEMU=%LUXE_QEMU%"
+if not defined QEMU if exist "%ProgramFiles%\qemu\qemu-system-x86_64.exe" set "QEMU=%ProgramFiles%\qemu\qemu-system-x86_64.exe"
+if not defined QEMU for %%I in (qemu-system-x86_64.exe) do if not "%%~$PATH:I"=="" set "QEMU=%%~$PATH:I"
+if not defined QEMU goto no_qemu
+
+where cargo >nul 2>nul
+if errorlevel 1 goto prebuilt
+cargo xtask run %*
+if errorlevel 1 goto failed
+exit /b 0
+
+:prebuilt
+echo Rust is not installed, so this starts the ready-made image.
+if not exist "build\luxe-os.img" tar -xf "build\luxe-os-image.zip" -C build
+if not exist "build\luxe-os.img" goto no_image
+for %%I in ("%QEMU%") do set "SHARE=%%~dpIshare"
+copy /y "%SHARE%\edk2-i386-vars.fd" "build\firmware-vars.fd" >nul
+if errorlevel 1 goto failed
+"%QEMU%" -name "Luxe OS" -machine q35 -accel tcg -cpu max -m 512 -smp 2 ^
+  -drive "if=pflash,format=raw,unit=0,readonly=on,file=%SHARE%\edk2-x86_64-code.fd" ^
+  -drive "if=pflash,format=raw,unit=1,file=build\firmware-vars.fd" ^
+  -drive "if=none,id=boot,format=raw,snapshot=on,file=build\luxe-os.img" ^
+  -device virtio-blk-pci,drive=boot,bootindex=0 ^
+  -vga none -device VGA,vgamem_mb=64,edid=on,xres=1280,yres=800 ^
+  -nic none -no-reboot -serial stdio
+if errorlevel 1 goto failed
+exit /b 0
+
+:no_qemu
+echo QEMU is not installed. It runs Luxe OS in a window, separate from Windows.
+echo.
+echo Install it with this command, then run this file again:
+echo   winget install SoftwareFreedomConservancy.QEMU
+goto failed
+
+:no_image
+echo There is no image in the build folder. Install Rust from https://rustup.rs
+echo and run this file again to build one.
+
+:failed
+echo.
+pause
+exit /b 1

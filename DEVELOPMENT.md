@@ -1,0 +1,54 @@
+# Development
+
+## Tools
+
+| Tool | Windows | Ubuntu |
+|---|---|---|
+| Rust 1.95 or later | `winget install Rustlang.Rustup` | https://rustup.rs |
+| C++ linker | Visual Studio with "Desktop development with C++" | `sudo apt install build-essential` |
+| QEMU and UEFI firmware | `winget install SoftwareFreedomConservancy.QEMU` | `sudo apt install qemu-system-x86 ovmf` |
+
+`rust-toolchain.toml` makes rustup install the two bare-metal targets by itself.
+No nightly compiler is needed.
+
+## Commands
+
+| Command | Result |
+|---|---|
+| `cargo xtask run` | Builds and starts Luxe OS in a window |
+| `cargo xtask build` | Creates `build/luxe-os.img` |
+| `cargo xtask test` | Boots several virtual machines and checks each one |
+| `cargo xtask check` | Unit tests and linter, warnings are errors |
+| `cargo xtask fonts` | Renders the fonts again after a change |
+
+`cargo xtask help` lists the options, such as memory and screen size.
+
+## What the boot test checks
+
+It starts QEMU without a window and reads the serial log, the processor state
+and a screenshot. For each machine it confirms that:
+
+- all start-up steps passed
+- the memory size and processor count match what QEMU was given
+- the processor is halted at an address inside the Luxe Kernel
+- the screen has the right size, background and accent colour
+
+The machines cover 128 MB to 6 GB of memory, 1 to 4 processors, virtio, SATA and
+NVMe disks, and 1024×768 to 2880×1800 pixels. Two more tests check the panic
+report and the message for a damaged kernel. Logs and screenshots are in `build/`.
+
+## Rules
+
+- Never claim a feature works before a test or a real boot has shown it.
+- Every `unsafe` block needs a `SAFETY` comment. The linter enforces this.
+- Add a dependency only if writing it ourselves would be riskier.
+- Put logic that needs no hardware in a library crate, so it gets unit tests.
+- Fix errors before starting the next feature.
+- Write measurements to PERFORMANCE.md and problems to BUGS.md.
+- Commit each finished milestone. Do not push without permission.
+
+## Safety
+
+The tools write only to `target/`, `build/` and, for `fonts`, `assets/fonts/`.
+QEMU gets the disk image in snapshot mode, so even the image does not change.
+Never write the image to a real disk during development.

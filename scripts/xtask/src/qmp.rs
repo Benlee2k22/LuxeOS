@@ -1,0 +1,87 @@
+//! A small client for QEMU's control connection.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use crate::Result;
+
+pub struct Qmp {
+    reader: BufReader<TcpStream>,
+}
+
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+impl Qmp {
+    pub fn connect(port: u16) -> Result<Self> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let stream = loop {
+            match TcpStream::connect(("127.0.0.1", port)) {
+                Ok(stream) => break stream,
+                Err(e) if Instant::now() > deadline => {
+                    return Err(format!("QEMU did not start: {e}").into());
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(50)),
+            }
+        };
+        stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+        let mut qmp = Self { reader: BufReader::new(stream) };
+        qmp.read_line()?;
+        qmp.send(r#"{"execute":"qmp_capabilities"}"#)?;
+        Ok(qmp)
+    }
+
+    fn read_line(&mut self) -> Result<String> {
+        let mut line = String::new();
+        if self.reader.read_line(&mut line)? == 0 {
+            return Err("QEMU closed its control connection".into());
+        }
+        Ok(line)
+    }
+
+    fn send(&mut self, command: &str) -> Result<String> {
+        self.reader.get_mut().write_all(command.as_bytes())?;
+        loop {
+            let line = self.read_line()?;
+            if line.starts_with(r#"{"return""#) {
+                return Ok(line);
+            }
+            if line.starts_with(r#"{"error""#) {
+                return Err(format!("QEMU refused {command}: {}", line.trim()).into());
+            }
+            // Anything else is an event.
+        }
+    }
+
+    pub fn screenshot(&mut self, path: &Path, format: &str) -> Result<()> {
+        let file = quoted(&path.display().to_string());
+        self.send(&format!(
+            r#"{{"execute":"screendump","arguments":{{"filename":{file},"format":"{format}"}}}}"#
+        ))?;
+        Ok(())
+    }
+
+    /// Runs a command from QEMU's text console, such as `info registers`.
+    pub fn console(&mut self, command: &str) -> Result<String> {
+        let command = quoted(command);
+        self.send(&format!(
+            r#"{{"execute":"human-monitor-command","arguments":{{"command-line":{command}}}}}"#
+        ))
+    }
+
+    pub fn quit(&mut self) -> Result<()> {
+        self.send(r#"{"execute":"quit"}"#).map(|_| ())
+    }
+}

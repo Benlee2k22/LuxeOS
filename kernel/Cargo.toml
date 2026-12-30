@@ -1,0 +1,25 @@
+[package]
+name = "luxe-kernel"
+description = "The Luxe Kernel"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "luxe-kernel"
+path = "src/main.rs"
+test = false
+bench = false
+
+[features]
+# Panics on purpose after start-up. Used by `cargo xtask test`.
+panic-test = []
+
+[dependencies]
+luxe-acpi.workspace = true
+luxe-boot-protocol.workspace = true
+luxe-graphics.workspace = true
+
+[lints]
+workspace = true

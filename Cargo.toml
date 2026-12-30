@@ -1,0 +1,39 @@
+[workspace]
+resolver = "3"
+members = [
+    "architecture/acpi",
+    "bootloader",
+    "bootloader/protocol",
+    "graphics",
+    "kernel",
+    "scripts/xtask",
+]
+# A bare `cargo build` only builds the host-side build tool. The bootloader and
+# kernel need their own targets and are built through `cargo xtask`.
+default-members = ["scripts/xtask"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[workspace.dependencies]
+luxe-acpi = { path = "architecture/acpi" }
+luxe-boot-protocol = { path = "bootloader/protocol" }
+luxe-graphics = { path = "graphics" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+
+[profile.dev]
+panic = "abort"
