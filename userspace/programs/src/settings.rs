@@ -17,6 +17,7 @@ pub const BIN: &str = "/Bin";
 /// Where files in the bin came from: name, tab and path in each line.
 const BIN_ORIGINS: &str = "/settings/bin.txt";
 pub const DOCUMENTS: &str = "/Documents";
+pub const MUSIC: &str = "/Music";
 pub const PICTURES: &str = "/Pictures";
 /// Never larger than needed, because the desktop loads it.
 pub const OWN_WALLPAPER: &str = "/settings/wallpaper.png";
@@ -55,6 +56,13 @@ pub struct Settings {
     pub clock_widget: bool,
     /// [`OWN_WALLPAPER`] instead of the one of the system.
     pub own_wallpaper: bool,
+    /// Width and height of the screen, if the person has chosen one.
+    pub screen: Option<(u32, u32)>,
+    /// From 0 to 100.
+    pub volume: u8,
+    pub is_muted: bool,
+    /// New messages can be heard.
+    pub sounds: bool,
     /// The name of the person in the Start menu.
     pub name: String,
     pub shortcuts: Vec<Shortcut>,
@@ -74,6 +82,10 @@ impl Default for Settings {
             long_clock: true,
             clock_widget: true,
             own_wallpaper: false,
+            screen: None,
+            volume: 70,
+            is_muted: false,
+            sounds: true,
             name: "User".into(),
             shortcuts: default_shortcuts(),
         }
@@ -101,6 +113,18 @@ impl Settings {
                 "24-hour clock" => settings.long_clock = yes,
                 "clock on the desktop" => settings.clock_widget = yes,
                 "own wallpaper" => settings.own_wallpaper = yes,
+                "screen" => {
+                    let size = value.split_once(" x ");
+                    let size = size.and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+                    settings.screen = size;
+                }
+                "volume" => {
+                    if let Ok(volume @ 0..=100) = value.parse() {
+                        settings.volume = volume;
+                    }
+                }
+                "sound off" => settings.is_muted = yes,
+                "message sounds" => settings.sounds = yes,
                 "name" if !value.is_empty() => settings.name = value.chars().take(40).collect(),
                 "shortcuts" => has_shortcuts = true,
                 "shortcut" => {
@@ -126,15 +150,21 @@ impl Settings {
         let quality = QUALITIES.iter().find(|(quality, _)| *quality == self.quality);
         let mut text = format!(
             "quality: {}\nanimations: {}\n24-hour clock: {}\nclock on the desktop: {}\n\
-             own wallpaper: {}\nname: {}\nshortcuts: {}\n",
+             own wallpaper: {}\nvolume: {}\nsound off: {}\nmessage sounds: {}\nname: {}\nshortcuts: {}\n",
             quality.map_or("Quality", |(_, name)| name),
             yes(self.animations),
             yes(self.long_clock),
             yes(self.clock_widget),
             yes(self.own_wallpaper),
+            self.volume,
+            yes(self.is_muted),
+            yes(self.sounds),
             self.name,
             self.shortcuts.len()
         );
+        if let Some((width, height)) = self.screen {
+            text += &format!("screen: {width} x {height}\n");
+        }
         for Shortcut { target, place: (x, y) } in &self.shortcuts {
             text += &format!("shortcut: {x} {y} {target}\n");
         }
@@ -170,6 +200,7 @@ pub fn file_icon(name: &str) -> &'static str {
     let text = [".txt", ".md", ".log", ".toml", ".rs", ".csv", ".json"];
     match name.as_str() {
         name if luxe_pictures::is_picture(name) => "picture",
+        name if luxe_music::is_song(name) => "song",
         name if text.iter().any(|ending| name.ends_with(ending)) => "text",
         _ => "file",
     }

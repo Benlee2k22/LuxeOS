@@ -147,6 +147,21 @@ impl Device {
         config.write(self.address, COMMAND, command | MEMORY | BUS_MASTER | LINE_OFF);
     }
 
+    /// Turns the old interrupt line on again, for a driver that listens to it.
+    pub fn use_line<C: ConfigSpace>(&self, config: &mut C) {
+        const LINE_OFF: u32 = 1 << 10;
+        let command = config.read(self.address, COMMAND) & 0xffff;
+        config.write(self.address, COMMAND, command & !LINE_OFF);
+    }
+
+    /// The same for a device whose registers are I/O ports.
+    pub fn enable_ports<C: ConfigSpace>(&self, config: &mut C) {
+        const PORTS: u32 = 1;
+        self.enable(config);
+        let command = config.read(self.address, COMMAND) & 0xffff;
+        config.write(self.address, COMMAND, command | PORTS);
+    }
+
     /// Calls `visit` with the kind and offset of each capability until it
     /// returns something.
     pub fn find_capability<C: ConfigSpace, R>(

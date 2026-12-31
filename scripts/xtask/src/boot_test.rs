@@ -9,7 +9,8 @@ use crate::qemu::{self, Machine};
 use crate::qmp::Qmp;
 use crate::sparse::SparseDisk;
 use crate::{
-    First, Result, build_image, contents, image, network_test, output, package_test, usb_test,
+    First, Result, build_image, contents, image, network_test, output, package_test, sound_test,
+    usb_test,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -87,15 +88,20 @@ pub fn run() -> Result<()> {
         }
     }
 
+    check_lines()?;
     check_input()?;
     check_persistence()?;
     check_power()?;
+    check_clock()?;
     check_desktop()?;
+    check_sizes()?;
+    check_battery_and_sleep()?;
     check_apps()?;
     check_desktop_at_start()?;
     network_test::run()?;
     package_test::run()?;
     usb_test::run()?;
+    sound_test::run()?;
 
     // Each kind of fatal error must end in a report with the right reason.
     for (feature, reason) in [
@@ -222,6 +228,68 @@ pub fn wait_for_text(log: &Path, text: &str) -> Result<()> {
     wait_for_text_after(log, 0, text)
 }
 
+/// Uses devices that share the old interrupt lines.
+fn check_lines() -> Result<()> {
+    let disk = build_image(&["lines-test"], First::Terminal)?;
+    for (name, chipset, cpus) in [("lines-old", "pc", 1), ("lines-new", "q35", 2)] {
+        let extra = "-device nec-usb-xhci,id=usb -device usb-tablet,bus=usb.0";
+        let machine = Machine {
+            chipset,
+            cpus,
+            disk: "ide-hd",
+            network: Some("e1000"),
+            extra: extra.split(' ').map(str::to_owned).collect(),
+            ..Default::default()
+        };
+        let actions: Actions = &|qmp, log| {
+            // The address comes a moment after the start.
+            std::thread::sleep(Duration::from_secs(3));
+            type_text(qmp, "ping 10.0.2.2\n")?;
+            wait_for_text(log, "screen: 10.0.2.2 answered after")?;
+            std::thread::sleep(Duration::from_secs(8));
+            Ok(())
+        };
+        let report = boot(name, &machine, &disk, READY, actions)?;
+        let log = &report.log;
+        let count = log.lines().find_map(|line| {
+            line.split_once("disk: ")?.1.strip_suffix(" interrupts so far")?.parse::<u32>().ok()
+        });
+        // Many more than there are commands mean that nobody calms a device in time.
+        if !count.is_some_and(|count| (1..500).contains(&count))
+            || log.contains("nobody could calm")
+            || !log.contains("15 of 15 steps")
+        {
+            return Err(format!("{name}: the shared lines do not work\n\n{log}").into());
+        }
+        // An answer that nobody notices waits until the next look, a second later.
+        let times: Vec<f64> = log
+            .lines()
+            .filter_map(|line| line.split_once("answered after ")?.1.strip_suffix(" ms"))
+            .filter_map(|time| time.trim().parse().ok())
+            .collect();
+        if times.len() < 4 || times.iter().any(|&time| time > 100.0) {
+            return Err(format!("{name}: interrupts got lost, answers took {times:?} ms").into());
+        }
+        check_quiet(&report)?;
+        println!("passed: {name}");
+    }
+    Ok(())
+}
+
+/// The last lines of the log cover seconds in which nothing happened. Returns the
+/// last one.
+fn check_quiet(report: &Report) -> Result<&str> {
+    let quiet: Vec<_> = report.log.lines().filter(|line| line.contains("idle: ")).collect();
+    let [.., line] = quiet[..] else { return Err("no idle times in the log".into()) };
+    let numbers: Vec<u64> =
+        line.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
+    let [passed, asleep, wake_ups] = numbers[..] else { return Err("bad idle line".into()) };
+    if asleep * 100 < passed * 99 || wake_ups > 10 {
+        return Err(format!("the kernel does not sleep properly: {line}").into());
+    }
+    Ok(line)
+}
+
 /// Types commands and checks that programs run, crash alone and can be stopped.
 /// Then leaves the machine alone and checks that it really sleeps.
 fn check_input() -> Result<()> {
@@ -255,15 +323,7 @@ fn check_input() -> Result<()> {
         Ok(())
     };
     let report = boot("input", &Machine::default(), &disk, READY, actions)?;
-    // The last lines cover seconds in which nothing happened.
-    let quiet: Vec<_> = report.log.lines().filter(|line| line.contains("idle: ")).collect();
-    let [.., line] = quiet[..] else { return Err("input: no idle times in the log".into()) };
-    let numbers: Vec<u64> =
-        line.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
-    let [passed, asleep, wake_ups] = numbers[..] else { return Err("bad idle line".into()) };
-    if asleep * 100 < passed * 99 || wake_ups > 10 {
-        return Err(format!("input: the kernel does not sleep properly: {line}").into());
-    }
+    let line = check_quiet(&report)?;
     println!("passed: input");
     for line in report.log.lines().filter(|line| line.contains("screen: 50,847,534")).chain([line])
     {
@@ -433,6 +493,64 @@ fn check_power() -> Result<()> {
     Ok(())
 }
 
+/// Sets the clock, restarts and looks whether the mainboard has kept it.
+fn check_clock() -> Result<()> {
+    let image = output()?.join("persistence.img");
+    let machine = Machine { keep_changes: true, restarts: true, ..Default::default() };
+    let actions: Actions = &|qmp, log| {
+        type_text(qmp, "date 2031-02-29 07:08\n")?;
+        wait_for_text(log, "screen: Write it like this")?;
+        type_text(qmp, "date 2031-05-06 07:08\n")?;
+        wait_for_text(log, "screen: 6 May 2031 07:08")?;
+        let start = std::fs::read(log)?.len();
+        type_text(qmp, "restart\n")?;
+        wait_for_text_after(log, start, READY)?;
+        std::thread::sleep(Duration::from_secs(1));
+        type_text(qmp, "date\n")?;
+        wait_for_text_after(log, start, "screen: 6 May 2031 07:0")
+    };
+    boot("clock", &machine, &image, READY, actions)?;
+    println!("passed: clock");
+    Ok(())
+}
+
+/// Gives the machine a battery that only a program of the firmware can read, and lets
+/// it sleep while other programs work.
+pub fn check_battery_and_sleep() -> Result<()> {
+    let image = build_image(&["input-test"], First::Terminal)?;
+    let table = crate::root().join("architecture/firmware/tests/machine.aml");
+    let extra = vec!["-acpitable".into(), format!("file={}", table.display())];
+    for cpus in [1, 4] {
+        let machine = Machine { cpus, extra: extra.clone(), ..Default::default() };
+        let actions: Actions = &|qmp, log| {
+            // The answer needs a moment.
+            std::thread::sleep(Duration::from_secs(1));
+            type_text(qmp, "battery\n")?;
+            wait_for_text(log, "screen: Battery 25%, in use, empty in 1:00 h")?;
+            wait_for_text(log, "screen: CPUZ: 47.0")?;
+            type_text(qmp, "primes &\n")?;
+            for _ in 0..4 {
+                let start = std::fs::read(log)?.len();
+                type_text(qmp, "sleep\n")?;
+                wait_for_text_after(log, start, "sleep: starts")?;
+                std::thread::sleep(Duration::from_secs(1));
+                see(qmp, "the sleeping computer", |pixel| {
+                    (0..80).all(|x| (0..50).all(|y| pixel(x * 16, y * 16) == [0; 3]))
+                })?;
+                press(qmp, &["spc"])?;
+                wait_for_text_after(log, start, "sleep: over")?;
+                // The key that woke it is not typed.
+                type_text(qmp, "echo awake\n")?;
+                wait_for_text_after(log, start, "screen: awake")?;
+            }
+            Ok(())
+        };
+        boot("sleep", &machine, &image, READY, actions)?;
+    }
+    println!("passed: battery and sleep");
+    Ok(())
+}
+
 /// Moves the virtual mouse and knows where the pointer is.
 pub struct Hand {
     pub x: i32,
@@ -553,11 +671,11 @@ fn check_desktop() -> Result<()> {
         move_a_window(qmp, log, &mut hand)?;
 
         // Search finds programs. The second page is about the clock, and its
-        // first control after the seven pages is the kind of clock.
+        // first control after the eight pages is the kind of clock.
         press(qmp, &["f10", "s", "e", "t", "t", "ret"])?;
         see(qmp, "Settings", |pixel| pixel(640, 625) == CONTENT && pixel(700, 190) == CARD)?;
         press(qmp, &["tab", "tab", "spc"])?;
-        press(qmp, &["tab"; 6])?;
+        press(qmp, &["tab"; 7])?;
         press(qmp, &["spc", "alt-f4"])?;
         wait_for_text(log, "(settings): Some(Finished(0))")?;
 
@@ -610,6 +728,40 @@ fn check_desktop() -> Result<()> {
     for line in report.log.lines().filter(|line| line.contains("screen: Desktop ")) {
         println!("        {}", line.trim_start_matches("[info] screen: "));
     }
+    Ok(())
+}
+
+/// The desktop takes another size of the screen, and the terminal gets its own back.
+fn check_sizes() -> Result<()> {
+    let disk = build_image(&["input-test"], First::Terminal)?;
+    let actions: Actions = &|qmp, log| {
+        let size = |qmp: &mut Qmp| -> Result<(usize, usize)> {
+            let path = output()?.join("size.ppm");
+            qmp.screenshot(&path, "ppm")?;
+            let picture = Picture::read(&std::fs::read(&path)?)?;
+            std::fs::remove_file(&path)?;
+            Ok((picture.width, picture.pixels.len() / 3 / picture.width.max(1)))
+        };
+        let before = size(qmp)?;
+        type_text(qmp, "write /settings/desktop.txt screen: 1920 x 1080\n")?;
+        wait_for_text(log, "screen: Saved /settings/desktop.txt")?;
+        type_text(qmp, "desktop\n")?;
+        wait_for_text(log, "screen: The desktop is open")?;
+        std::thread::sleep(Duration::from_secs(3));
+        qmp.screenshot(&output()?.join("desktop-large.png"), "png")?;
+        let during = size(qmp)?;
+        press(qmp, &["ctrl-alt-backspace"])?;
+        wait_for_text(log, "(desktop): Some(Stopped)")?;
+        std::thread::sleep(Duration::from_secs(1));
+        let after = size(qmp)?;
+        if (before, during, after) != ((1280, 800), (1920, 1080), (1280, 800)) {
+            return Err(format!("sizes: {before:?}, {during:?}, {after:?}").into());
+        }
+        type_text(qmp, "echo as before\n")?;
+        wait_for_text(log, "screen: as before")
+    };
+    boot("sizes", &Machine::default(), &disk, READY, actions)?;
+    println!("passed: sizes of the screen");
     Ok(())
 }
 

@@ -132,6 +132,9 @@ impl Decoder {
             0x152 => Key::Insert,
             0x153 => Key::Delete,
             0x137 => Key::PrintScreen,
+            0x120 => Key::Mute,
+            0x12e => Key::VolumeDown,
+            0x130 => Key::VolumeUp,
             0x135 => Key::Character('/'),
             _ => {
                 let control = self.left_control || self.right_control;

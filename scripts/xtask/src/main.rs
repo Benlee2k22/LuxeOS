@@ -13,6 +13,7 @@ mod packages;
 mod pictures;
 mod qemu;
 mod qmp;
+mod sound_test;
 mod sparse;
 mod usb_test;
 mod virtualbox;
@@ -29,7 +30,8 @@ Usage: cargo xtask <command>
   build       Build the bootable disk image, build/luxe-os.img
   virtualbox  Build a disk and machine for VirtualBox
   test        Boot automatically, check the results and save screenshots.
-              'test network', 'test packages' and 'test usb' only test that
+              'test network', 'test packages', 'test sound', 'test usb' and 'test power' only
+              test that
   packages    Make the packages and the system update in build/repository
   key         Create the key that signs packages
   check       Run the unit tests and the linter
@@ -79,7 +81,9 @@ fn dispatch(arguments: &[String]) -> Result<()> {
         }
         "test" if rest == ["network"] => network_test::run(),
         "test" if rest == ["packages"] => package_test::run(),
+        "test" if rest == ["sound"] => sound_test::run(),
         "test" if rest == ["usb"] => usb_test::run(),
+        "test" if rest == ["power"] => boot_test::check_battery_and_sleep(),
         "test" => boot_test::run(),
         "packages" => {
             build_image(&[], First::Desktop)?;
@@ -127,7 +131,8 @@ pub fn target_folder() -> PathBuf {
 }
 
 /// The programs that go on the disk image, from `userspace/programs`.
-const PROGRAMS: [&str; 40] = [
+const PROGRAMS: [&str; 46] = [
+    "battery",
     "calculator",
     "check",
     "copy",
@@ -141,6 +146,7 @@ const PROGRAMS: [&str; 40] = [
     "echo",
     "files",
     "find",
+    "firmware",
     "folder",
     "gallery",
     "list",
@@ -148,11 +154,13 @@ const PROGRAMS: [&str; 40] = [
     "lookup",
     "luxe",
     "move",
+    "music",
     "network",
     "networking",
     "notes",
     "photos",
     "ping",
+    "play",
     "primes",
     "programs",
     "restart",
@@ -162,11 +170,13 @@ const PROGRAMS: [&str; 40] = [
     "show",
     "shutdown",
     "sketch",
+    "sleep",
     "stop",
     "store",
     "system",
     "tasks",
     "terminal",
+    "volume",
     "write",
 ];
 
@@ -303,6 +313,7 @@ fn check() -> Result<()> {
         "luxe-calculator",
         "luxe-desktop-protocol",
         "luxe-fat32",
+        "luxe-firmware",
         "luxe-graphics",
         "luxe-http",
         "luxe-keyboard",
@@ -319,6 +330,8 @@ fn check() -> Result<()> {
         "luxe-terminal",
         "luxe-tls",
         "luxe-ui",
+        "luxe-music",
+        "luxe-sound",
         "luxe-usb",
         "luxe-window-manager",
         "xtask",

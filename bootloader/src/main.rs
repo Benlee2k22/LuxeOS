@@ -16,6 +16,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::time::Duration;
 
+use luxe_boot_protocol::choice::Choice;
 use luxe_boot_protocol::elf::Elf;
 use luxe_boot_protocol::memory::push_region;
 use luxe_boot_protocol::{
@@ -51,6 +52,13 @@ fn main() -> Status {
     // The chooser goes on from here, or the firmware.
     boot::stall(Duration::from_secs(5));
     Status::LOAD_ERROR
+}
+
+/// Whether another copy is the one that starts normally.
+fn is_trial(copy: usize) -> bool {
+    let read = |path| Choice::parse(&read_file(path).ok()?);
+    let choices = [cstr16!("\\luxe\\choice-1"), cstr16!("\\luxe\\choice-2")].map(read);
+    choices.iter().any(Option::is_some) && Choice::newest(choices).0.normal != copy
 }
 
 fn start_kernel(loader_start_tsc: u64) -> Result<core::convert::Infallible> {
@@ -98,6 +106,7 @@ fn start_kernel(loader_start_tsc: u64) -> Result<core::convert::Infallible> {
         firmware_revision: system::firmware_revision(),
         firmware_vendor: firmware_vendor(),
         copy: copy as u32,
+        is_trial: is_trial(copy).into(),
     };
     let entry = elf.entry;
     drop(file);

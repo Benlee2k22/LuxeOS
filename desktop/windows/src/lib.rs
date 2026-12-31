@@ -123,6 +123,30 @@ impl Manager {
         }
     }
 
+    /// Goes on with another size of the screen. All windows stay within reach.
+    pub fn set_screen(&mut self, screen: Rect, scale: i32) {
+        self.drag = None;
+        let old = core::mem::replace(&mut self.scale, scale);
+        self.screen = screen;
+        // The same size for the eye, even if there are more pixels.
+        let scaled = |length: i32| length * scale / old;
+        let fit = |frame: Rect| {
+            let Rect { x, y, width, height } = frame;
+            let frame = Rect::new(scaled(x), scaled(y), scaled(width), scaled(height));
+            let (width, height) = (frame.width.min(screen.width), frame.height.min(screen.height));
+            let x = frame.x.clamp(screen.x, screen.right() - width);
+            let y = frame.y.clamp(screen.y, screen.bottom() - height);
+            Rect::new(x, y, width, height)
+        };
+        let places = [Place::Full, Place::Left, Place::Right].map(|p| (p, self.area_of(p)));
+        for window in &mut self.windows {
+            window.free_frame = fit(window.free_frame);
+            window.min = (scaled(window.min.0), scaled(window.min.1));
+            let place = places.iter().find(|(place, _)| Some(*place) == window.place);
+            window.frame = place.map_or_else(|| fit(window.frame), |(_, area)| *area);
+        }
+    }
+
     pub fn windows(&self) -> &[Window] {
         &self.windows
     }
@@ -615,5 +639,27 @@ mod tests {
                 assert!(!title.intersect(SCREEN).is_empty(), "{f:?}");
             }
         }
+    }
+
+    #[test]
+    fn windows_follow_the_size_of_the_screen() {
+        let mut manager = Manager::new(Rect::new(0, 0, 1920, 1000), 1);
+        let large = manager.open((1700, 900), (200, 200));
+        let small = manager.open((300, 200), (200, 200));
+        let full = manager.open((300, 200), (200, 200));
+        manager.arrange(full, Some(Place::Full));
+        let screen = Rect::new(0, 0, 1024, 700);
+        manager.set_screen(screen, 1);
+        for id in [large, small, full] {
+            assert!(screen.contains_rect(manager.find(id).unwrap().frame));
+        }
+        assert_eq!(manager.find(full).unwrap().frame, screen);
+        manager.arrange(full, None);
+        assert!(manager.find(full).unwrap().frame.width < 400);
+        // Twice the pixels: twice the size of each window.
+        let before = manager.find(small).unwrap().frame;
+        manager.set_screen(Rect::new(0, 0, 3840, 2000), 2);
+        let after = manager.find(small).unwrap().frame;
+        assert_eq!((after.width, after.height), (before.width * 2, before.height * 2));
     }
 }

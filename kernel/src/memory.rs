@@ -208,7 +208,7 @@ pub fn allocate_block(size: usize) -> Option<u64> {
 
 /// Maps device registers for good and returns their virtual address.
 ///
-/// Only start-up code uses this.
+/// Nothing takes it back, so callers remember it.
 pub fn map_device(phys: u64, size: u64) -> Option<u64> {
     let offset = phys % PAGE_SIZE;
     let pages = (offset + size).div_ceil(PAGE_SIZE);
@@ -385,6 +385,12 @@ impl DirectMap {
     pub fn new(info: &BootInfo) -> Self {
         // SAFETY: `_start` checked `info`, and the kernel never writes the map.
         Self { regions: unsafe { boot_regions(info) }, size: info.direct_map_size }
+    }
+}
+
+impl DirectMap {
+    pub fn regions(&self) -> &'static [MemoryRegion] {
+        self.regions
     }
 }
 

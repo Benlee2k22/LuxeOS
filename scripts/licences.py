@@ -27,7 +27,7 @@ while waiting:
 texts, missing = {}, []
 for id in sorted(used, key=lambda id: packages[id]["name"]):
     package = packages[id]
-    is_ours = package["source"] is None
+    is_ours = package["name"].startswith("luxe-")
     is_macro = any("proc-macro" in t["kind"] for t in package["targets"])
     if is_ours or is_macro:
         continue

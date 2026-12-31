@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "architecture/acpi",
+    "architecture/firmware",
     "bootloader",
     "bootloader/protocol",
     "desktop/client",
@@ -10,6 +11,7 @@ members = [
     "drivers/keyboard",
     "drivers/mouse",
     "drivers/pci",
+    "drivers/sound",
     "drivers/usb",
     "filesystem/block",
     "filesystem/fat32",
@@ -32,15 +34,18 @@ members = [
     "ui",
     "userspace/calculator",
     "userspace/pictures",
+    "userspace/music",
     "userspace/programs",
     "userspace/shell",
 ]
+# Changed copies of libraries. They are not checked like our own code.
+exclude = ["third-party"]
 # A bare `cargo build` only builds the host-side build tool. The bootloader and
 # kernel need their own targets and are built through `cargo xtask`.
 default-members = ["scripts/xtask"]
 
 [workspace.package]
-version = "0.0.11"
+version = "0.0.12"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-only"
@@ -55,6 +60,7 @@ luxe-boot-protocol = { path = "bootloader/protocol" }
 luxe-calculator = { path = "userspace/calculator" }
 luxe-desktop-protocol = { path = "desktop/protocol" }
 luxe-fat32 = { path = "filesystem/fat32" }
+luxe-firmware = { path = "architecture/firmware" }
 luxe-graphics = { path = "graphics" }
 luxe-http = { path = "networking/http" }
 luxe-keyboard = { path = "drivers/keyboard" }
@@ -72,6 +78,8 @@ luxe-sdk = { path = "sdk" }
 luxe-shell = { path = "userspace/shell" }
 luxe-terminal = { path = "terminal" }
 luxe-tls = { path = "networking/tls" }
+luxe-music = { path = "userspace/music" }
+luxe-sound = { path = "drivers/sound" }
 luxe-usb = { path = "drivers/usb" }
 luxe-ui = { path = "ui" }
 luxe-web = { path = "networking/client" }

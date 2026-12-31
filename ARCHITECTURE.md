@@ -31,6 +31,9 @@
 | `memory/` | `luxe-memory` | Page allocator and heap |
 | `drivers/keyboard/` | `luxe-keyboard` | Scan codes to keys, no unsafe code |
 | `drivers/mouse/` | `luxe-mouse` | Mouse packets to movements, no unsafe code |
+| `architecture/firmware/` | `luxe-firmware` | Batteries and temperatures from the firmware's programs, no unsafe code apart from handing out copies |
+| `third-party/acpi/` | `acpi` | The interpreter for these programs, by others. `CHANGES.md` lists what is different |
+| `drivers/sound/` | `luxe-sound` | Mixing, WAV files and the way through HD Audio chips, no unsafe code |
 | `drivers/usb/` | `luxe-usb` | What USB devices say about themselves, their reports and the language of sticks, no unsafe code |
 | `drivers/pci/` | `luxe-pci` | PCI device search and settings, no unsafe code |
 | `filesystem/block/` | `luxe-block` | Disk interface, cache and partitions, no unsafe code |
@@ -146,6 +149,72 @@ From bottom to top:
 The filesystem and the cache know nothing about the kernel. The build tool uses
 the same code to create disk images, and unit tests run it against a simple model
 and `fsck.fat`.
+
+## Interrupts of devices
+
+Modern devices send messages, one kind for each driver. Older chipsets only have a few
+wires that devices share, and only a program of the firmware knows who is on which one.
+`kernel/src/drivers/lines.rs` avoids that question: it listens to all of them. A wire
+that speaks is muted, all drivers with devices on wires look at them, and `rearm` lets
+the wire speak again. A wire that nobody can calm is left alone for five seconds.
+
+A network card on such a wire only sends interrupts while it is quiet. While frames are
+flowing, looking every 0.3 ms collects them in batches, which costs much less.
+
+## Watchdog
+
+The first start of an update is a trial. During it, the old timer of the mainboard sends
+18 signals per second that no code can turn off (NMI). Their handler counts, without any
+lock. Once the shell or the desktop runs, it tells the kernel that this version works,
+and the signals stop. Otherwise the computer restarts after three minutes, and after two
+such tries the chooser goes back to the old version.
+
+## Sound
+
+A program opens a sound and writes frames into it, 48,000 per second. `kernel/src/sound.rs`
+adds the sounds of all programs up, a hundred times per second, and writes the sum into
+a ring in memory, 60 ms ahead of the card. The card plays the ring in circles. When
+nothing plays, card and mixer stop, so silence costs nothing.
+
+The two drivers only know how to play a ring and where the card is in it. For HD Audio,
+`luxe-sound` finds the way from a converter through mixers and switches to each socket.
+
+Reading files is the work of programs: `userspace/music` (`luxe-music`) reads WAV and,
+with the library `nanomp3`, MP3.
+
+## Size of the screen
+
+Graphics cards of real computers need drivers that Luxe OS does not have. Those that
+VirtualBox and QEMU imitate have a few registers for the size
+(`kernel/src/drivers/graphics.rs`). The program with the screen may change it: it gives its
+picture memory back and gets the new one. The desktop then places and scales everything
+again. When it ends, the first size returns for the kernel's own screens.
+
+## Batteries and temperatures
+
+A battery can only be read by running code that the maker of the computer has put into the
+firmware (ACPI's AML). Such code can do anything and is often faulty, so the kernel does not
+run it. The program `firmware` does, with an interpreter. It asks the kernel for every
+access, and the kernel refuses memory in use and the ports of devices that have a driver.
+
+The program first only looks whether there is a battery, a power supply or a temperature
+zone. If not, it ends and none of the firmware's code has run. Otherwise it reads them every
+15 seconds and hands the result to the kernel, where every program of the system finds it
+(`REPORT_POWER`). If it fails, only this display is missing.
+
+Processors also measure their own temperature. The kernel reads it directly, but only if the
+computer is certainly not a virtual machine.
+
+## Sleep
+
+`power::sleep` marks all programs as frozen. The scheduler then sets their threads aside
+instead of running them, wherever they are, while threads of the kernel go on. The screen
+turns black, and since nothing runs, the processors halt. The next key or mouse button puts
+the threads back in the queue, and the program with the screen gets the event `Woken` and
+draws everything again. The time goes on during sleep, so nothing has to be corrected.
+
+A new version on trial cannot sleep until the desktop has confirmed it, because the watchdog
+would take that for hanging.
 
 ## USB
 

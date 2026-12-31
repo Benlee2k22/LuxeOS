@@ -68,6 +68,14 @@ pub fn start(device: &Device, disks: &mut Vec<Disk>) -> Result<(), Problem> {
     controller.write(CONTROL, controller.read::<u32>(CONTROL) | 1 << 31 | 1 << 1);
     let has_wide_addresses = controller.read::<u32>(CAPABILITIES) & 1 << 31 != 0;
     let ports: u32 = controller.read(PORTS);
+    // The firmware may have left ports on that nobody will use. Their interrupts
+    // would never end.
+    for index in (0u32..32).filter(|index| ports & 1 << index != 0) {
+        let base = 0x100 + u64::from(index) * 0x80;
+        controller.write(base + PORT_INTERRUPTS_ON, 0u32);
+        controller.write(base + PORT_INTERRUPTS, u32::MAX);
+    }
+    controller.write(INTERRUPT_STATUS, u32::MAX);
     for index in (0..32).filter(|index| ports & 1 << index != 0) {
         const CONNECTED: u32 = 3;
         const SATA_DISK: u32 = 0x101;
@@ -85,7 +93,7 @@ pub fn start(device: &Device, disks: &mut Vec<Disk>) -> Result<(), Problem> {
             data: Buffer::new(DATA_SIZE)?,
             // All ports share the first message. Later ones find their answers
             // by looking.
-            signal: if disks.is_empty() { Signal::connect(device) } else { Signal(None) },
+            signal: if disks.is_empty() { Signal::connect_or_line(device) } else { Signal(None) },
             sectors: 0,
         };
         if !has_wide_addresses && (port.control.address | port.data.address) >> 32 != 0 {
@@ -138,8 +146,6 @@ impl Port {
         self.write(COMMAND, self.read(COMMAND) | RECEIVE);
         wait_until(|| self.read(TASK) & BUSY_OR_WAITING == 0)?;
         self.write(COMMAND, self.read(COMMAND) | START);
-        // An interrupt for every kind of answer, and for errors.
-        self.write(PORT_INTERRUPTS_ON, 0x7dc0_007f);
         Ok(())
     }
 
@@ -194,10 +200,18 @@ impl Port {
         // Old notices would keep the controller from sending a new one.
         self.write(PORT_INTERRUPTS, u32::MAX);
         self.controller.write(INTERRUPT_STATUS, 1u32 << self.index);
+        self.signal.begin();
+        // An interrupt for every kind of answer, and for errors.
+        self.write(PORT_INTERRUPTS_ON, 0x7dc0_007f);
         self.write(ISSUE, 1);
         let answer = self.signal.wait(|| {
             let interrupts = self.read(PORT_INTERRUPTS);
             let finished = self.read(ISSUE) & 1 == 0;
+            if finished || interrupts & TASK_ERROR != 0 {
+                // A late notice would find nobody who listens, and keep a shared
+                // line busy.
+                self.write(PORT_INTERRUPTS_ON, 0);
+            }
             // Without this, the controller sends no further interrupts.
             self.write(PORT_INTERRUPTS, interrupts);
             self.controller.write(INTERRUPT_STATUS, 1u32 << self.index);
@@ -207,6 +221,7 @@ impl Port {
                 finished.then_some(Ok(()))
             }
         });
+        self.write(PORT_INTERRUPTS_ON, 0);
         let result = answer.unwrap_or(Err(DiskError::TimedOut));
         if result.is_err() {
             // The port stops after an error and must be started again.

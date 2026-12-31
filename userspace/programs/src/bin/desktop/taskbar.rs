@@ -4,10 +4,12 @@ use alloc::vec::Vec;
 
 use luxe_graphics::{Rect, Surface, palette};
 use luxe_programs::settings::App;
+use luxe_sdk::power::Battery;
 use luxe_ui::design::{self, HOVER, SELECTED};
 use luxe_ui::{Fonts, Weight};
 
 use crate::look::{Glazing, Icons, Units, Wallpaper};
+use crate::status;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item {
@@ -17,6 +19,8 @@ pub enum Item {
     App(usize),
     Network,
     Sound,
+    /// Only with a battery.
+    Battery,
     Clock,
 }
 
@@ -38,6 +42,8 @@ pub struct Contents<'a> {
     pub panel_is_open: bool,
     /// The icon that shows its state.
     pub network: &'static str,
+    pub sound: &'static str,
+    pub battery: Option<Battery>,
     /// Something happened that nobody has seen yet.
     pub has_news: bool,
 }
@@ -46,7 +52,7 @@ pub struct Contents<'a> {
 const CLOCK: i32 = 96;
 
 impl Taskbar {
-    pub fn new(screen: Rect, units: Units, apps: &[usize]) -> Self {
+    pub fn new(screen: Rect, units: Units, apps: &[usize], has_battery: bool) -> Self {
         let px = |size| units.px(size);
         let (margin, height) = (px(16), px(76));
         let area = Rect::new(
@@ -72,6 +78,9 @@ impl Taskbar {
         items.push((Item::Clock, place(clock, px(CLOCK))));
         items.push((Item::Sound, place(clock - px(66), px(48))));
         items.push((Item::Network, place(clock - px(120), px(48))));
+        if has_battery {
+            items.push((Item::Battery, place(clock - px(174), px(48))));
+        }
         let line = |x: i32, height: i32| {
             Rect::new(x, area.y + (area.height - height) / 2, units.scale, height)
         };
@@ -139,7 +148,15 @@ impl Taskbar {
                     }
                 }
                 Item::Network => icons.draw(surface, contents.network, place, u.px(30), 210),
-                Item::Sound => icons.draw(surface, "line-no-sound", place, u.px(30), 150),
+                Item::Sound => {
+                    let opacity = if contents.sound == "line-sound" { 210 } else { 150 };
+                    icons.draw(surface, contents.sound, place, u.px(30), opacity);
+                }
+                Item::Battery => {
+                    if let Some(battery) = contents.battery {
+                        status::draw_battery(surface, icons, battery, place, (u, 210));
+                    }
+                }
                 Item::Clock => {
                     let font = (Weight::Medium, u.text(18));
                     let color = palette::PLATINUM_WHITE;

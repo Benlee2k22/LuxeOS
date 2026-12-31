@@ -22,28 +22,23 @@
 | 18 | Combined characters, emoji and scripts such as Arabic or Chinese are not shown. The fonts have Latin letters. | When the fonts exist |
 | 19 | When a program in the background writes while a command of several rows is being typed, the first rows of that command stay on the screen. | Later, terminal |
 | 20 | `search`, `count` and `write` read their whole input into memory, so 64 MB is the limit. | When it matters |
-| 22 | Pictures are not in step with the screen's refresh, so fast movements can tear. UEFI screens offer no signal for it. | Phase 11, graphics drivers |
-| 23 | Everything is drawn by the processor. There is no graphics acceleration. | Phase 11 |
-| 33 | In VirtualBox, disks send no interrupts, because the PIIX3 chipset has no messages (MSI). The kernel looks every 60 µs instead. | Phase 11, interrupts over the I/O APIC |
+| 22 | Pictures are not in step with the screen's refresh, so fast movements can tear. UEFI screens offer no signal for it. | With graphics drivers for real computers |
+| 23 | Everything is drawn by the processor. There is no graphics acceleration. | With graphics drivers for real computers |
 | 27 | The wallpaper comes from the owner's reference picture (1672 × 941), with everything on it removed. It is a little soft on large screens. The original artwork would be better. | When the owner has it |
 | 28 | The lock screen has no password, because there are no accounts. | Phase 12, the installer creates the first one |
 | 30 | Lines in the terminal window are always 88 characters long. | Later, terminal |
 | 31 | The logo key belongs to the host in most virtual machines. F10 and Ctrl+Escape open the Start menu as well. | None needed |
-| 32 | 3840 × 2160 is not tested, because the test machine offers no such mode. | When a machine does |
-| 24 | A desktop fits one screen, and its size cannot change while Luxe OS runs. | Phase 11 |
 | 26 | Programs of the system can take over the network card, set the clock or offer the services "desktop" and "network". Installed programs cannot. | None needed as long as only the system comes with such programs |
 | 34 | Files can choose only one thing at a time. | Later |
 | 35 | Notes opens texts up to 2 MB, and only UTF-8. | When it matters |
 | 36 | Photos needs about four bytes of memory for every pixel, and a program may use 256 MB. Pictures above 24 million pixels are refused. Of animated pictures, only the first one shows. | When it matters |
-| 37 | The Task Manager cannot show the graphics processor, temperatures or services, and cannot change priorities. | With the parts it depends on |
+| 37 | The Task Manager cannot show the graphics processor or services, and cannot change priorities. | With the parts it depends on |
 | 38 | Ending a program in the Task Manager does not ask that program. What it has not saved is lost. The Task Manager says so first. | None needed |
-| 40 | The Intel cards 8254x cannot send interrupts as messages. The kernel looks for new frames every 10 ms when it is quiet, and every 0.3 ms when it is busy. That costs about 0.1% of a processor. | Phase 11, interrupts over the I/O APIC |
 | 41 | There is no IPv6. | When it matters |
 | 42 | Programs cannot accept connections, neither from outside nor from this computer. Luxe OS does not answer to ping. | When something needs it. It also needs rules for who may do that |
 | 43 | The calculations for HTTPS come from `rustls-rustcrypto`, which is a preview version. Nobody has audited it as a whole. Withdrawn certificates are not recognised. | Before release: use the audited `ring`, once it supports a target without floating point |
 | 44 | Some of these libraries use code that a future version of Rust will refuse. Cargo says so at every build. | New versions of the libraries |
 | 45 | HTTPS needs a processor with random numbers (RDRAND, since about 2012). Without it, only HTTP works. | None planned |
-| 46 | The time from the internet does not go to the clock on the mainboard, so it is wrong again for a moment after a restart. | Phase 11 |
 | 47 | A download, a package or an update cannot go on in the middle after it was interrupted. It starts again. | Later |
 | 48 | There are no packages on the internet yet, only those on the disk. The default address answers with "no packages at this address yet". | When the owner publishes them |
 | 49 | An installed program can open a window under the name and icon of another program. | Phase 14, security review |
@@ -51,18 +46,34 @@
 | 51 | A right that is taken away counts from the next start of the program. | None needed |
 | 52 | Updates have no fixed time of day. The automatic look comes 90 seconds after the desktop opens and then once a day. | Later |
 | 53 | An update cannot replace the small program that chooses between the two copies of the system. | Phase 12 |
-| 54 | A new version that hangs instead of stopping with an error needs two restarts by hand before the old one comes back. | Phase 11, with a watchdog |
 | 55 | Packages are not split by processor, because there is only one kind so far. | With ARM64 |
 | 56 | Files on sticks of other computers can be read and not changed, and only on FAT32. exFAT and NTFS, which many large sticks have, do not work. | Later, writing needs a safe way to pull a stick out |
 | 57 | Only the first stick shows its files. A second one shows up when it is plugged in again after the first is gone. | Later |
 | 58 | If a computer has Luxe OS on its disk and on a stick, the files of the disk are used, even after starting from the stick. | Phase 12, the installer |
 | 59 | Keys for volume and other extras of USB keyboards do nothing, and the lights for Caps Lock stay dark. | Later |
+| 65 | Shared interrupt lines have been tried in QEMU with both chipsets, and not yet in VirtualBox. Until the first such interrupt has come, the drivers look as often as before. | The owner's next test |
+| 66 | The clock on the mainboard is kept in local time, as Windows does it. Other systems on the same computer may expect universal time. | A setting, when somebody needs it |
+| 67 | After an update, a new version has three minutes to start before the watchdog restarts the computer. This only concerns the first start. | None needed |
+| 61 | Sound goes to all sockets at once. Plugging in headphones does not silence the speakers. | Later |
+| 62 | Sound has only been tried with the cards of QEMU. Real HD Audio chips differ from each other more than any other hardware here. | When the owner decides to test on real hardware |
+| 63 | Nothing can record sound yet. | Later |
+| 64 | Music knows MP3 and WAV. It reads a whole song into memory, 160 MB at most. | Later, FLAC and Ogg |
 | 60 | No USB sound, cameras, game controllers, Bluetooth or Wi-Fi. | Later parts of phase 11 |
+| 68 | The size of the screen only changes with the graphics of VirtualBox ("VBoxVGA") and QEMU. Real computers keep the size from their firmware. The size does not follow the window of VirtualBox by itself. | Graphics drivers |
+| 69 | The driver for Realtek cards has only run with the RTL8139C+ of QEMU. The cards that most mainboards have (RTL8111, RTL8168, RTL8136) use the same lists in memory, but nobody has tried one. The log says so. Of the Intel cards, only the 82576 has run. | When the owner decides to test on real hardware |
+| 70 | Batteries have only been read from imitated firmware, one with and one without an embedded controller, and from the published firmware program of VirtualBox with imitated ports. The firmware of real laptops is far more varied. If its programs fail three times, there is no battery display until the next start. | When the owner decides to test on a real laptop |
+| 71 | The temperature that Intel and AMD processors measure themselves cannot be tested here, because virtual machines have no such sensor. The kernel only asks on computers that are certainly real. | As above |
+| 72 | Sleep is light: programs stand still, the screen is black and the processors halt, but memory, disks and the light of the screen stay on. A laptop uses less power, but not as little as in deep sleep (S3). Closing the lid does nothing. | With real computers to test on |
+| 73 | Connections to the network do not survive a long sleep, because the other side gives up. | None needed |
+| 74 | The interpreter for the firmware's programs is a changed copy of the library `acpi` (`third-party/acpi`), because the published version needs an unfinished feature of the compiler. | When a version without it is published |
 
 ## Fixed
 
 | Problem | Cause | Fix |
 |---|---|---|
+| Interrupts over shared lines got lost now and then, only during the work on 0.0.12 (found by starting again and again) | Turning a line off also removed its number, and the chip then waited for an answer forever | The number stays |
+| Shared lines kept a processor busy, only during the work on 0.0.12 | The first driver that had looked opened the line again, before the others had | It opens when all of them have looked |
+| Windows became tiny after a change to 3840 × 2160, only during the work on 0.0.12 | They kept their size in pixels | They keep the size that a person sees |
 | Keyboards stood still for up to a minute, and sticks were missed, only during the work on 0.0.11 (found by pulling devices out at random) | Requests to a device that was gone each waited for five seconds | The driver looks at the port while it waits, and keyboards have a thread of their own |
 | The start-up check for lost memory failed now and then with USB (found by the boot test) | A device that was found at that moment took memory | Only a loss that happens every time counts |
 | Luxe OS refused to start if the virtual machine stood still for a moment while the clock was measured (found by freezing it on purpose) | One failed measurement was final | It is repeated up to five times. Two checks that had time limits are more patient |

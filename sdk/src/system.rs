@@ -2,6 +2,7 @@
 
 use alloc::string::String;
 use alloc::vec;
+use alloc::vec::Vec;
 
 use luxe_abi::{self as abi, Date, Error};
 
@@ -15,6 +16,8 @@ pub enum Report {
     Programs = abi::REPORT_PROGRAMS,
     Log = abi::REPORT_LOG,
     Usage = abi::REPORT_USAGE,
+    /// See `power::Power`, which reads it.
+    Power = abi::REPORT_POWER,
 }
 
 /// Returns a text about the system. `luxe_abi` describes the formats.
@@ -37,7 +40,13 @@ pub fn date() -> Date {
     Date::from_seconds(harmless(abi::DATE, [0; 4]).unwrap_or(0))
 }
 
-/// Sets the clock of the computer until the next start, in local time.
+/// The sizes that the screen can have, in pixels. Empty if it cannot change.
+pub fn screen_sizes() -> Vec<(u32, u32)> {
+    let size = |index| harmless(abi::SCREEN_SIZE, [index, 0, 0, 0]).ok();
+    (0..64).map_while(size).map(|size| ((size >> 16) as u32, size as u32 & 0xffff)).collect()
+}
+
+/// Sets the clock of the computer, in local time.
 pub fn set_date(seconds: u64) -> Result<(), Error> {
     harmless(abi::SET_DATE, [seconds, 0, 0, 0]).map(|_| ())
 }

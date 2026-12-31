@@ -104,6 +104,8 @@ pub fn run() -> Result<()> {
         ("virtio-net-pci", "q35", "virtio-blk-pci"),
         ("e1000", "pc", "ide-hd"),
         ("e1000e", "q35", "virtio-blk-pci"),
+        ("igb", "q35", "nvme,serial=luxe"),
+        ("rtl8139", "pc", "ide-hd"),
     ] {
         let image = output()?.join("network.img");
         std::fs::copy(&empty, &image)?;

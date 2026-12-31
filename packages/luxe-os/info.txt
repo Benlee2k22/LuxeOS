@@ -1,7 +1,10 @@
 name: luxe-os
-version: 0.0.11
+version: 0.0.12
 kind: system
 title: Luxe OS
 summary: The operating system itself
-news: USB keyboards, mice, hubs and sticks, on controllers for USB 3
-news: Luxe OS can start from a USB stick
+news: Sound, with a volume for everything
+news: A new version that hangs goes back to the old one by itself
+news: Settings changes the size of the screen in virtual machines
+news: Batteries, temperatures and sleep
+news: Music plays MP3 and WAV files

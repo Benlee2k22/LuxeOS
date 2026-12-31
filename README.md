@@ -7,10 +7,10 @@ not based on Linux, Windows or any other system.
 
 ![Notes, Task Manager and Calculator on the Luxe OS desktop, in QEMU](docs/screenshots/phase-8-programs.png)
 
-**Version 0.0.11 has USB.** Keyboards, mice and sticks work, behind hubs as well, and can
-be plugged in at any time. Luxe OS itself starts from a stick. Programs from the store only
+**Version 0.0.12 has sound**, changes the size of the screen, shows the battery of a laptop and can sleep. Music plays MP3 and WAV files. USB keyboards, mice and
+sticks work, behind hubs as well, and can be plugged in at any time. Luxe OS itself starts from a stick. Programs from the store only
 do what you allow, and every change can be taken back. The desktop has Files, Notes, Photos, Calculator, Task Manager,
-Settings, Terminal and Sketch. There is no sound and no web browser yet.
+Settings, Terminal and Sketch. There is no web browser yet.
 See [ROADMAP.md](ROADMAP.md).
 
 ## Run it
@@ -47,9 +47,10 @@ cargo xtask run
   writes to them.
 - **Notes** writes texts. It asks before something is lost.
 - **Photos** shows PNG, JPEG, BMP and QOI pictures, and can make one your wallpaper.
+- **Music** plays the MP3 and WAV files in the folder Music.
 - **Calculator** works out a whole line, such as `2 × (3 + 4.5)`.
 - **Task Manager** shows what uses the processor, memory and disk, and ends programs.
-- **Settings** has the wallpaper, three levels of visual quality, animations, the
+- **Settings** has the wallpaper, the size of the screen (in virtual machines), three levels of visual quality, animations, the
   clock, the network, your name and storage.
 - **Luxe Store** installs, updates and removes programs. It starts with Mines, Letters,
   Clock and Read page, which are on the disk, so they need no network.
@@ -77,7 +78,10 @@ as well.
 | `ping example.com`, `lookup example.com` | Test the connection |
 | `download example.com/picture.png` | Saves a file from the web |
 | `luxe install mines`, `luxe remove mines` | Install and remove programs. `luxe` alone shows the rest |
-| `restart`, `shutdown` | Do that |
+| `battery` | Shows batteries and temperatures |
+| `play song.mp3`, `volume 50` | Plays a file, and sets the volume |
+| `date 2027-01-31 18:30` | Sets the clock. `date` alone shows it |
+| `sleep`, `restart`, `shutdown` | Do that. A key wakes the computer |
 | `primes &` | Counts primes on every core, in the background |
 | `crash 0` to `crash 12` | Break a rule on purpose and get stopped |
 
@@ -100,6 +104,12 @@ not start, the old one comes back after two tries. Settings, Updates decides whe
 OS looks for updates on its own, which it does not at first.
 
 There are no packages on the internet yet.
+
+### Sound in VirtualBox
+
+Choose the machine while it is off, then Settings, Audio. Turn on "Enable Audio" and
+"Enable Audio Output". Luxe OS knows both "ICH AC97" and "Intel HD Audio", which
+have only been tried in QEMU so far.
 
 ### The network
 

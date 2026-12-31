@@ -21,7 +21,7 @@ use crate::arch::rtc;
 use crate::drivers::{self, Disk};
 use crate::mutex::{Mutex, MutexGuard};
 use crate::sync::SpinLock;
-use crate::{kinfo, kwarn, memory, timer};
+use crate::{kinfo, kwarn, memory, timer, watchdog};
 
 type Result<T> = core::result::Result<T, Error>;
 
@@ -95,14 +95,18 @@ pub fn seconds_now() -> u64 {
     STARTED.load(Ordering::Relaxed) + timer::now() / 1_000_000
 }
 
-/// Sets the clock. The clock on the mainboard stays as it is, because other
-/// systems may use it as well.
+/// Sets the clock, also the one on the mainboard if that is wrong.
 pub fn set_clock(seconds: u64) -> Result<()> {
     // From 2020 to 2107, the last year that FAT32 knows.
     if !(1_577_836_800..4_354_819_200).contains(&seconds) {
         return Err(Error::BadValue);
     }
     STARTED.store(seconds - timer::now() / 1_000_000, Ordering::Relaxed);
+    let is_wrong = rtc::read().is_none_or(|date| date.to_seconds().abs_diff(seconds) > 2);
+    if is_wrong {
+        rtc::write(Date::from_seconds(seconds));
+        kinfo!("clock: the one on the mainboard is set to {}", Date::from_seconds(seconds));
+    }
     Ok(())
 }
 
@@ -367,6 +371,9 @@ pub fn copies(action: u64) -> Result<u64> {
         abi::COPIES_STAY => None,
         _ => return Err(Error::BadValue),
     };
+    if action == abi::COPIES_KEEP {
+        watchdog::stop();
+    }
     if let Some(new) = new {
         // First everything else, so that the choice never leads to half a copy.
         volume.flush().map_err(explain)?;

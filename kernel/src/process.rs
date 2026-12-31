@@ -14,11 +14,13 @@ use crate::arch::paging::{self, Kind};
 use crate::arch::{interrupts, tlb};
 use crate::channels::{Channel, Listener};
 use crate::files::File;
+use crate::firmware::FirmwareOwner;
 use crate::memory::SharedMemory;
 use crate::network::NetworkOwner;
 use crate::rights::Owner;
 use crate::sched::{self, Priority, Thread, Work};
 use crate::screen::{ScreenMemory, ScreenOwner};
+use crate::sound::SoundWriter;
 use crate::streams::{PipeReader, PipeWriter, WaitList};
 use crate::sync::SpinLock;
 use crate::{kinfo, memory, power, timer};
@@ -310,6 +312,8 @@ pub enum Item {
     Channel(Channel),
     Screen(ScreenOwner),
     Network(NetworkOwner),
+    Firmware(FirmwareOwner),
+    Sound(SoundWriter),
 }
 
 pub struct Handle {

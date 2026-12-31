@@ -157,9 +157,11 @@ pub fn run() -> Result<()> {
     // A system whose kernel stops with an error, and one that works.
     build_image(&["panic-test"], First::Terminal)?;
     let mut panics = contents(First::Terminal)?;
+    build_image(&["hang-test"], First::Terminal)?;
+    let mut hangs = contents(First::Terminal)?;
     build_image(&["input-test"], First::Terminal)?;
     let mut system = contents(First::Terminal)?;
-    for contents in [&mut panics, &mut system] {
+    for contents in [&mut panics, &mut hangs, &mut system] {
         contents.replace("keys/test.txt", signer.public_text().into_bytes());
     }
     let image = output()?.join("packages.img");
@@ -198,6 +200,8 @@ pub fn run() -> Result<()> {
     add("broken", repository(vec![broken], (1, 0), &signer));
     let panics = system_update(later(3), &panics.files, &signer)?;
     add("panics", repository(vec![panics], (1, 0), &signer));
+    let hangs = system_update(later(4), &hangs.files, &signer)?;
+    add("hangs", repository(vec![hangs], (1, 0), &signer));
     // An old index at the address of a newer one.
     let old_index = files[&format!("/old/{INDEX}")].clone();
 
@@ -331,6 +335,25 @@ pub fn run() -> Result<()> {
     }
     let log = start("after-panic", &[say("show /system/news.txt", "This file is new")])?;
     expect(&log, "The new version did not start")?;
+
+    // One that hangs has to be restarted by the watchdog, twice, without anybody's
+    // help. The machine starts again on its own.
+    start(
+        "before-hang",
+        &[
+            use_place("hangs"),
+            say("ping 10.0.2.2 1", "10.0.2.2 answered"),
+            say("luxe update", "luxe upgrade luxe-os"),
+            say("luxe upgrade luxe-os", ready),
+        ],
+    )?;
+    let restarts = Machine { restarts: true, ..machine.clone() };
+    let report =
+        boot("packages-hang", &restarts, &image, "The new version did not start", &|_, _| Ok(()))?;
+    if report.log.matches("this version hangs, restarting").count() != 2 {
+        return Err(format!("packages-hang: wrong number of restarts\n\n{}", report.log).into());
+    }
+    println!("passed: packages-hang");
 
     check_filesystems(&image)?;
 

@@ -167,13 +167,31 @@ USB (0.0.11):
 - [x] Reading sticks of other computers
 - [ ] Tried in VirtualBox on the owner's PC
 
-Next:
+Sound (0.0.12):
 
-- [ ] Sound
-- [ ] The size of the screen, and graphics of real computers
-- [ ] Interrupts over the I/O APIC for old chipsets
-- [ ] Network cards of real computers
-- [ ] The clock on the mainboard, and a watchdog
-- [ ] Batteries, temperatures and sleep
+- [x] Drivers for HD Audio and AC'97
+- [x] Mixing, volume, message sounds
+- [x] Music, for MP3 and WAV
+- [ ] Heard on the owner's PC
+
+Foundation (0.0.12):
+
+- [x] Interrupts over shared lines for old chipsets
+- [x] The clock on the mainboard
+- [x] A watchdog for new versions that hang
+
+Screen, network and power (0.0.12):
+
+- [x] The size of the screen, in VirtualBox and QEMU
+- [x] Network cards of real computers: Intel gigabit
+- [x] Realtek, where only the oldest kind could be tried in QEMU
+- [x] Batteries and temperatures, with the firmware's own programs in a separate process
+- [x] Light sleep: programs stand still, the screen is black, processors halt
+
+Not done, because it needs real computers to work with:
+
+- [ ] Graphics drivers. The screen of a real computer keeps the size from its firmware
+- [ ] Deep sleep (S3), where only the memory has power
+- [ ] Wi-Fi and Bluetooth
 
 Later phases follow the project brief and get a detailed list when they start.

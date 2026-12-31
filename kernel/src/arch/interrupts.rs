@@ -8,7 +8,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 use super::gdt::{FAULT_STACK, KERNEL_CODE, TablePointer};
 use super::{apic, ps2, tlb};
 use crate::text::Line;
-use crate::{drivers, kinfo, line, panic, process, sched, timer};
+use crate::{drivers, kinfo, line, panic, process, sched, timer, watchdog};
 
 /// The first 32 vectors belong to the processor. The rest are ours.
 pub const TIMER: u8 = 0x30;
@@ -21,11 +21,15 @@ pub const MOUSE: u8 = 0x34;
 /// Messages from storage devices.
 pub const DEVICE_FIRST: u8 = 0x40;
 pub const DEVICE_COUNT: u8 = 16;
+/// Wires that several devices share.
+pub const WIRE_FIRST: u8 = 0x50;
+pub const WIRE_COUNT: u8 = 12;
 pub const APIC_ERROR: u8 = 0xfe;
 /// The low four bits must be set on old processors.
 pub const SPURIOUS: u8 = 0xff;
 
 const DEVICE_END: u8 = DEVICE_FIRST + DEVICE_COUNT;
+const WIRE_END: u8 = WIRE_FIRST + WIRE_COUNT;
 
 const BREAKPOINT: u64 = 3;
 const NON_MASKABLE: u64 = 2;
@@ -226,8 +230,15 @@ extern "sysv64" fn dispatch(frame: &Frame) {
         BREAKPOINT if !frame.in_program() => {
             BREAKPOINTS.fetch_add(1, Ordering::Relaxed);
         }
-        // Another processor stopped the system and tells the rest to stop.
-        NON_MASKABLE if panic::is_stopping() => panic::stop_quietly(),
+        NON_MASKABLE if panic::is_stopping() => {
+            watchdog::count();
+            // Another processor stopped the system and tells the rest to stop. The
+            // one that reports the error goes on after the watchdog's signals.
+            if !panic::is_reporter() {
+                panic::stop_quietly()
+            }
+        }
+        NON_MASKABLE if watchdog::count() => {}
         0..32 => on_exception(frame),
         vector => {
             let mut reschedule = false;
@@ -242,6 +253,9 @@ extern "sysv64" fn dispatch(frame: &Frame) {
                 vector @ DEVICE_FIRST..DEVICE_END => {
                     drivers::on_interrupt(usize::from(vector - DEVICE_FIRST));
                     reschedule = true;
+                }
+                vector @ WIRE_FIRST..WIRE_END => {
+                    drivers::lines::on_interrupt(usize::from(vector - WIRE_FIRST));
                 }
                 APIC_ERROR => kinfo!("local APIC error {:#x}", apic::error_status()),
                 // Spurious interrupts must not be acknowledged.

@@ -9,11 +9,10 @@ use alloc::string::String;
 use luxe_abi::{CardState, Error, LONGEST_FRAME};
 
 use crate::drivers::{self, FoundCard, NetworkCard};
-use crate::process::{Handle, Item};
 use crate::sched::{self, Priority};
 use crate::streams::WaitList;
 use crate::sync::SpinLock;
-use crate::{kinfo, kwarn, power, timer};
+use crate::{kinfo, power, services, timer};
 
 /// The program that owns the card.
 pub const SERVICE: &str = "networking";
@@ -43,7 +42,7 @@ pub fn init(found: FoundCard) -> String {
     kinfo!("network: {kind} card, {address}, {how}");
     let card = Card { device, is_taken: false, last_use: 0, received: 0, sent: 0 };
     *CARD.lock() = Some(card);
-    let watcher = sched::spawn(Priority::High, move || watch(interrupt.is_some()));
+    let watcher = sched::spawn(Priority::High, move || watch(interrupt));
     if let Some(index) = interrupt {
         drivers::wake_on_interrupt(index, watcher);
     }
@@ -51,25 +50,54 @@ pub fn init(found: FoundCard) -> String {
 }
 
 /// Wakes the owner of the card whenever a frame waits. Runs for good.
-fn watch(has_interrupts: bool) {
+fn watch(interrupt: Option<usize>) {
+    /// A card counts as busy for this long after a frame.
+    const BUSY: u64 = 20_000;
+    let mut listens = true;
     loop {
-        let (is_waiting, idle) = match &*CARD.lock() {
+        // Cards on shared lines cost more with each interrupt, so they only send
+        // them while it is quiet.
+        let is_shared = interrupt.is_some_and(drivers::lines::is_user);
+        let is_doubtful = interrupt.is_some_and(drivers::lines::is_doubtful);
+        let (is_waiting, idle) = match &mut *CARD.lock() {
             Some(card) if card.is_taken => {
-                (card.device.has_frame(), timer::now().saturating_sub(card.last_use))
+                let idle = timer::now().saturating_sub(card.last_use);
+                let more = idle >= BUSY;
+                // First this, so that a frame that comes now is noticed later. A
+                // card that stays busy is left alone.
+                if is_shared && (more || listens) {
+                    card.device.calm(more);
+                    listens = more;
+                }
+                (card.device.has_frame(), idle)
             }
-            _ => (false, u64::MAX),
+            Some(card) => {
+                // Nobody would take a frame.
+                if is_shared && listens {
+                    card.device.calm(false);
+                    listens = false;
+                }
+                (false, u64::MAX)
+            }
+            None => (false, u64::MAX),
         };
+        drivers::lines::rearm(interrupt);
         if is_waiting {
             CHANGED.wake_all();
         }
-        // A card without interrupts is asked more often while it is busy.
+        let has_interrupts = interrupt.is_some() && !is_doubtful;
         let pause = match idle {
+            // The owner takes no frames either.
+            _ if power::is_asleep() => 1_000_000,
+            0..BUSY if is_shared => 300,
             _ if has_interrupts => 1_000_000,
             0..200_000 => 300,
             200_000..5_000_000 => 2_000,
             u64::MAX => 100_000,
             _ => 10_000,
         };
+        // Somebody may have the card that has not taken the frame yet.
+        let pause = if is_waiting && !power::is_asleep() { pause.min(2_000) } else { pause };
         sched::wait(Some(timer::now() + pause));
     }
 }
@@ -154,33 +182,5 @@ pub fn start_service() {
     if CARD.lock().is_none() {
         return;
     }
-    sched::spawn(Priority::Normal, || {
-        // After failures, wait longer and longer.
-        let mut pause = 1_000_000;
-        loop {
-            let started = timer::now();
-            let output = Handle::new(Item::Text(SpinLock::new(String::new())), true);
-            let streams = [output.clone(), output.clone(), output.clone()];
-            match crate::start_background(SERVICE, streams) {
-                Ok(process) => {
-                    let ending = process.wait();
-                    if power::is_stopping() {
-                        return;
-                    }
-                    kwarn!("the program for the network has ended: {ending:?}");
-                    if let Item::Text(text) = &output.item {
-                        let text = text.lock().clone();
-                        kwarn!("it said: {}", text.trim());
-                    }
-                }
-                Err(e) => kwarn!("the program for the network did not start: {e:?}"),
-            }
-            let has_worked = timer::now() - started > 60_000_000;
-            pause = if has_worked { 1_000_000 } else { (pause * 2).min(60_000_000) };
-            sched::sleep(pause);
-            if power::is_stopping() {
-                return;
-            }
-        }
-    });
+    services::keep_running(SERVICE, true);
 }

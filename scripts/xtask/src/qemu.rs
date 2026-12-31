@@ -19,6 +19,8 @@ pub struct Machine {
     pub network: Option<&'static str>,
     /// More options, for devices that only some tests need.
     pub extra: Vec<String>,
+    /// Whether it may start again after a restart, instead of stopping.
+    pub restarts: bool,
     /// Whether changes to the disk stay after the machine stops.
     pub keep_changes: bool,
 }
@@ -34,6 +36,7 @@ impl Default for Machine {
             chipset: "q35",
             network: Some("virtio-net-pci"),
             extra: Vec::new(),
+            restarts: false,
             keep_changes: false,
         }
     }
@@ -161,8 +164,10 @@ pub fn command(machine: &Machine, image: &Path) -> Result<Command> {
         .args(&machine.extra)
         .args(["-device", &format!("{disk},drive=boot,bootindex=0")])
         .args(["-vga", "none", "-device"])
-        .arg(format!("VGA,vgamem_mb=64,edid=on,xres={width},yres={height}"))
-        .arg("-no-reboot");
+        .arg(format!("VGA,vgamem_mb=64,edid=on,xres={width},yres={height}"));
+    if !machine.restarts {
+        command.arg("-no-reboot");
+    }
     match machine.network {
         // QEMU plays the router. Nobody outside can reach the machine.
         // With the shorter `-nic`, virtio cards would have no interrupts.

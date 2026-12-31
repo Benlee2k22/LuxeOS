@@ -19,10 +19,13 @@ pub enum Key {
     PageUp,
     PageDown,
     PrintScreen,
+    VolumeUp,
+    VolumeDown,
+    Mute,
     Function(u8),
 }
 
-const NAMED: [Key; 15] = [
+const NAMED: [Key; 18] = [
     Key::Enter,
     Key::Backspace,
     Key::Tab,
@@ -38,6 +41,9 @@ const NAMED: [Key; 15] = [
     Key::PageUp,
     Key::PageDown,
     Key::PrintScreen,
+    Key::VolumeUp,
+    Key::VolumeDown,
+    Key::Mute,
 ];
 
 impl Key {
@@ -117,6 +123,9 @@ pub enum InputEvent {
     Wheel {
         steps: i32,
     },
+    /// The computer has slept and the screen is black. Everything has to be drawn
+    /// again.
+    Woken,
 }
 
 impl InputEvent {
@@ -134,6 +143,7 @@ impl InputEvent {
             Self::Position { x, y } => (3, 0, 0, x.into(), y.into()),
             Self::Button { button, pressed } => (4, button, pressed.into(), 0, 0),
             Self::Wheel { steps } => (5, 0, 0, steps as u32, 0),
+            Self::Woken => (6, 0, 0, 0, 0),
         };
         let mut bytes = [0; Self::SIZE];
         bytes[..3].copy_from_slice(&[kind, a, b]);
@@ -157,6 +167,7 @@ impl InputEvent {
             3 => Self::Position { x: x as u16, y: y as u16 },
             4 => Self::Button { button: a, pressed: b != 0 },
             5 => Self::Wheel { steps: x as i32 },
+            6 => Self::Woken,
             _ => return None,
         })
     }
@@ -179,6 +190,7 @@ mod tests {
             InputEvent::Position { x: 65_535, y: 1 },
             InputEvent::Button { button: 2, pressed: false },
             InputEvent::Wheel { steps: -1 },
+            InputEvent::Woken,
         ];
         events.extend(NAMED.map(|named| key(Some(named))));
         for event in events {

@@ -99,6 +99,8 @@ struct Scheduler {
     /// Idle threads for processors that are about to start.
     prepared: Vec<Arc<Thread>>,
     ended: Vec<Arc<Thread>>,
+    /// While the computer sleeps: threads of programs that would run.
+    frozen: Option<Vec<u64>>,
     cleaner: Option<Arc<Thread>>,
 }
 
@@ -144,7 +146,29 @@ impl Scheduler {
     fn make_ready(&mut self, id: u64) {
         let Some(slot) = self.threads.get_mut(&id) else { return };
         slot.state = State::Ready;
+        if let Some(frozen) = self.frozen.as_mut().filter(|_| slot.thread.process.is_some()) {
+            return frozen.push(id);
+        }
         slot.clock = self.queue.wake(id, slot.clock);
+    }
+
+    /// Keeps all programs from running. Those that run now stop when their processor
+    /// looks at the queue.
+    fn freeze(&mut self) {
+        let waiting: Vec<u64> = core::iter::from_fn(|| self.queue.take()).collect();
+        self.frozen.get_or_insert_default();
+        waiting.into_iter().for_each(|id| self.make_ready(id));
+        for processor in &mut self.processors {
+            processor.notified = true;
+            apic::interrupt(processor.data, interrupts::RESCHEDULE);
+        }
+    }
+
+    fn unfreeze(&mut self) {
+        for id in self.frozen.take().unwrap_or_default() {
+            self.make_ready(id);
+            self.notify_processor();
+        }
     }
 
     /// Makes sure that some processor looks at the queue: an idle one, or one
@@ -201,6 +225,7 @@ pub unsafe fn init() {
         processors: Vec::with_capacity(percpu::MAX),
         prepared: Vec::new(),
         ended: Vec::new(),
+        frozen: None,
         cleaner: None,
     };
     add_processor(&mut scheduler, idle);
@@ -346,6 +371,11 @@ pub fn wake(thread: &Thread) {
     });
 }
 
+/// Lets all programs stand still, or go on. Threads of the kernel keep running.
+pub fn set_frozen(frozen: bool) {
+    with(|s| if frozen { s.freeze() } else { s.unfreeze() });
+}
+
 pub fn end() -> ! {
     switch_threads(Request::End);
     unreachable!("an ended thread continued");
@@ -425,6 +455,8 @@ fn choose(
         }
     }
 
+    let must_freeze =
+        s.frozen.is_some() && s.threads.get(&old).is_some_and(|slot| slot.thread.process.is_some());
     let slice_over = s.processors[index].slice_end.is_some_and(|end| end <= now);
     let stays = match request {
         Request::End => false,
@@ -441,6 +473,7 @@ fn choose(
             }
         }
         _ if was_idle => s.queue.is_empty(),
+        _ if must_freeze => false,
         Request::Yield => s.queue.is_empty(),
         // Another thread takes over at the end of the slice, or at once if it
         // is far behind, as after a wait.
@@ -455,7 +488,10 @@ fn choose(
         if matches!(request, Request::Continue | Request::Yield) && !was_idle {
             let slot = s.threads.get_mut(&old).expect("the running thread is not listed");
             slot.state = State::Ready;
-            s.queue.put_back(old, old_clock);
+            match &mut s.frozen {
+                Some(frozen) if must_freeze => frozen.push(old),
+                _ => s.queue.put_back(old, old_clock),
+            }
         }
         new = s.queue.take().unwrap_or(s.processors[index].idle);
     }

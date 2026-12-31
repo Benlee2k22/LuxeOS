@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="p" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="1"/><stop offset="1" stop-color="#cfcfdb" stop-opacity="1"/></linearGradient><linearGradient id="fold" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d8d6e6" stop-opacity="1"/><stop offset="1" stop-color="#a5a2ba" stop-opacity="1"/></linearGradient><filter id="sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="5" stdDeviation="6" flood-color="#000" flood-opacity="0.45"/></filter>
+</defs>
+<g filter="url(#sh)"><path d="M46 38a20 20 0 0 1 20-20h86l58 58v142a20 20 0 0 1-20 20H66a20 20 0 0 1-20-20z" fill="url(#p)"/></g>
+<path d="M152 18l58 58h-40a18 18 0 0 1-18-18z" fill="url(#fold)"/><g transform="translate(126 150) scale(0.72)" fill="#8b5cf6"><ellipse cx="-34" cy="46" rx="21" ry="16" transform="rotate(-18 -34 46)"/><ellipse cx="42" cy="32" rx="21" ry="16" transform="rotate(-18 42 32)"/><path d="M-23 -44 L62 -62 V34 H50 V-28 L-11 -15 V48 H-23Z" stroke="#8b5cf6" stroke-width="4" stroke-linejoin="round"/></g>
+</svg>

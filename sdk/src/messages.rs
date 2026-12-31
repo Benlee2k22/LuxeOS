@@ -154,6 +154,23 @@ impl OwnScreen {
         Ok(Self { handle: Handle::from_number(number), info: Screen::from_bytes(&bytes) })
     }
 
+    /// Changes the size. `info` tells what it is afterwards.
+    pub fn set_size(&mut self, width: u32, height: u32) -> Result<(), Error> {
+        let mut bytes = [0; Screen::SIZE];
+        let size = [width.into(), height.into()];
+        let values = [self.handle.number(), size[0], size[1], bytes.as_mut_ptr() as u64];
+        // SAFETY: the kernel only writes a `Screen` into the buffer. The memory of
+        // the screen goes away, but only `show` uses it, with the new address.
+        let result = unsafe { call(abi::SET_SCREEN, values) };
+        if result.is_err() {
+            // Without memory, nothing may be drawn.
+            (self.info.width, self.info.height) = (0, 0);
+        }
+        result?;
+        self.info = Screen::from_bytes(&bytes);
+        Ok(())
+    }
+
     /// Shows pixels in one row, from `x` on. The format is `0x00RRGGBB`.
     pub fn show(&self, x: usize, y: usize, pixels: &[u32]) {
         let (width, height) = (self.info.width as usize, self.info.height as usize);

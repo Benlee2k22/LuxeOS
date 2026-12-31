@@ -10,6 +10,7 @@ mod console;
 mod display;
 mod drivers;
 mod files;
+mod firmware;
 mod log;
 mod memory;
 mod mutex;
@@ -22,12 +23,15 @@ mod rights;
 mod sched;
 mod screen;
 mod serial;
+mod services;
+mod sound;
 mod start_screen;
 mod streams;
 mod sync;
 mod syscalls;
 mod text;
 mod timer;
+mod watchdog;
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -139,6 +143,8 @@ fn finish_start(
     memory: MemoryAtStart,
 ) {
     let devices = find_devices(&mut screen);
+    drivers::graphics::init(&devices);
+    drivers::lines::init(&model, &devices);
     let usb = drivers::usb::start(&devices);
     let has_wheel = start_keyboard(&model, usb, &mut screen);
     if let Some(name) = drivers::find_mouse(&devices) {
@@ -146,6 +152,7 @@ fn finish_start(
     }
     start_files(&devices, info.copy as usize, &mut screen);
     let network = drivers::find_network_card(&devices).map(network::init);
+    let sound = drivers::find_sound_card(&devices).map(sound::init);
     start_processors(info, &model, &mut screen);
 
     check_programs(&mut screen);
@@ -161,6 +168,14 @@ fn finish_start(
         screen.ready(&line!("{failed} checks failed. See the kernel log"));
     }
 
+    if cfg!(feature = "hang-test") {
+        // Nothing can interrupt this.
+        arch::interrupts::disable();
+        kinfo!("HANGS NOW");
+        loop {
+            core::hint::spin_loop();
+        }
+    }
     if cfg!(feature = "panic-test") {
         panic!("requested by the panic-test feature");
     }
@@ -174,6 +189,7 @@ fn finish_start(
 
     let mut details = screen.take_details();
     details.push(("Network", network.unwrap_or("No supported card".into())));
+    details.push(("Sound", sound.unwrap_or("No supported card".into())));
     reports::init(Computer {
         details,
         devices,
@@ -183,6 +199,8 @@ fn finish_start(
     });
     console::start(memory, has_wheel);
     network::start_service();
+    // Asks for batteries and temperatures. Most desktop computers have none.
+    services::keep_running("firmware", false);
     kinfo!("waiting for events");
     run_shell();
 }
@@ -433,7 +451,10 @@ fn start_memory(info: &BootInfo, screen: &mut StartScreen) -> MemoryAtStart {
 fn start_interrupts(info: &BootInfo, screen: &mut StartScreen) -> Option<InterruptModel> {
     let tables = memory::DirectMap::new(info);
     power::init(luxe_acpi::power(&tables, info.rsdp));
-    screen.detail(Detail::Platform, cpu::platform(luxe_acpi::maker(&tables, info.rsdp)));
+    firmware::init(info);
+    let platform = cpu::platform(luxe_acpi::maker(&tables, info.rsdp));
+    arch::temperature::init(platform == cpu::REAL);
+    screen.detail(Detail::Platform, platform);
     let model = match luxe_acpi::interrupt_model(&tables, info.rsdp) {
         Ok(model) => model,
         Err(e) => {
@@ -449,6 +470,9 @@ fn start_interrupts(info: &BootInfo, screen: &mut StartScreen) -> Option<Interru
         return None;
     };
     interrupts::enable();
+    if info.is_trial != 0 {
+        watchdog::start(&model, &luxe_acpi::power(&tables, info.rsdp));
+    }
     let mode = if apic::uses_x2apic() { "x2APIC" } else { "APIC" };
     screen.done(Step::Interrupts, &line!("{mode} with {inputs} device inputs"));
     Some(model)

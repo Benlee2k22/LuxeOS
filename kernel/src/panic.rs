@@ -2,15 +2,18 @@
 
 use core::fmt;
 use core::panic::PanicInfo;
-use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use luxe_graphics::{Rect, palette};
 
 use crate::arch::{apic, clock, cpu, interrupts, percpu};
 use crate::display::DISPLAY;
+use crate::drivers;
 use crate::serial::SERIAL;
 use crate::{VERSION, line, log};
 
+/// The processor that reports the error.
+static REPORTER: AtomicU32 = AtomicU32::new(u32::MAX);
 static STOPPING: AtomicBool = AtomicBool::new(false);
 /// Other processors that have stopped.
 static STOPPED: AtomicUsize = AtomicUsize::new(0);
@@ -30,6 +33,13 @@ pub fn is_stopping() -> bool {
     STOPPING.load(Ordering::SeqCst)
 }
 
+/// Whether the current processor is the one that reports the error, or about to
+/// find out.
+pub fn is_reporter() -> bool {
+    let reporter = REPORTER.load(Ordering::SeqCst);
+    reporter == u32::MAX || reporter == apic::local_id()
+}
+
 /// Stops a processor because another one reports an error.
 pub fn stop_quietly() -> ! {
     STOPPED.fetch_add(1, Ordering::SeqCst);
@@ -45,10 +55,12 @@ pub fn detail(text: fmt::Arguments) {
 /// the log, which has room for things that do not fit on the screen.
 pub fn stop(reason: &str, place: &str, details: impl FnOnce()) -> ! {
     interrupts::disable();
+    let own = apic::local_id();
     // A second error means the report itself failed. Stop at once.
     if STOPPING.swap(true, Ordering::SeqCst) {
         stop_quietly();
     }
+    REPORTER.store(own, Ordering::SeqCst);
     // Wait until the others stand still. One that stops later could take a
     // lock with it. The limit is for processors that do not react any more.
     let others = percpu::all().count().saturating_sub(1);
@@ -63,6 +75,7 @@ pub fn stop(reason: &str, place: &str, details: impl FnOnce()) -> ! {
         SERIAL.force_unlock();
         log::RECENT.force_unlock();
         DISPLAY.force_unlock();
+        drivers::graphics::restore_after_error();
     }
     // Serial first: it is the most likely to work.
     detail(format_args!("Luxe Kernel {VERSION} stopped"));

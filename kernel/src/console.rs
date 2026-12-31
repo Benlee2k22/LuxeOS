@@ -26,7 +26,7 @@ use crate::process;
 use crate::sched::{self, Priority, Thread};
 use crate::streams::WaitList;
 use crate::sync::SpinLock;
-use crate::{Size, files, line, memory, screen, timer};
+use crate::{Size, files, line, memory, power, screen, timer};
 
 const SECOND: u64 = 1_000_000;
 /// Shortest time between two pictures.
@@ -210,7 +210,13 @@ impl Console {
                     Key::End => self.push("\x1b[F"),
                     Key::Insert => self.push("\x1b[2~"),
                     Key::Delete => self.push("\x1b[3~"),
-                    Key::PageUp | Key::PageDown | Key::PrintScreen | Key::Function(_) => {}
+                    Key::PageUp
+                    | Key::PageDown
+                    | Key::PrintScreen
+                    | Key::VolumeUp
+                    | Key::VolumeDown
+                    | Key::Mute
+                    | Key::Function(_) => {}
                 }
             }
         }
@@ -302,12 +308,13 @@ impl Mouse {
     fn press(buttons: &mut u8, report: Report) {
         for button in 0..3 {
             let pressed = report.buttons >> button & 1 != 0;
-            if pressed != (*buttons >> button & 1 != 0) {
+            if pressed != (*buttons >> button & 1 != 0) && !power::on_input(pressed) {
                 screen::send(InputEvent::Button { button, pressed });
             }
         }
         *buttons = report.buttons;
         if report.wheel != 0
+            && !power::is_asleep()
             && !screen::send(InputEvent::Wheel { steps: report.wheel })
             && let Some(console) = CONSOLE.lock().as_mut()
         {
@@ -332,6 +339,9 @@ fn run(layout: Option<Layout>, memory: MemoryAtStart, has_wheel: Option<bool>) {
         let mut keys = false;
         while let Some(byte) = ps2::next_byte().or_else(usb::next_key_byte) {
             let Some(event) = keyboard.push(byte) else { continue };
+            if power::on_input(event.pressed) {
+                continue;
+            }
             if screen::is_taken() {
                 let modifiers = keyboard.modifiers();
                 if modifiers.control && modifiers.alt && event.key == Some(Key::Backspace) {
@@ -357,7 +367,7 @@ fn run(layout: Option<Layout>, memory: MemoryAtStart, has_wheel: Option<bool>) {
         }
 
         let start = timer::now();
-        if let Some(picture) = &mut picture {
+        if let Some(picture) = picture.as_mut().filter(|_| !power::is_asleep()) {
             if !screen::is_taken() && SHOW_AGAIN.swap(false, Ordering::Acquire) {
                 picture.start_over();
             }
@@ -365,7 +375,7 @@ fn run(layout: Option<Layout>, memory: MemoryAtStart, has_wheel: Option<bool>) {
         }
         if start >= next_figures {
             let text = figures.update();
-            if let Some(picture) = &mut picture {
+            if let Some(picture) = picture.as_mut().filter(|_| !power::is_asleep()) {
                 picture.show_figures(text);
             }
             next_figures = (start / SECOND + 1) * SECOND;

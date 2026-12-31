@@ -26,6 +26,7 @@ pub enum Choice {
     Screenshot,
     /// Goes back to the terminal without a desktop.
     Leave,
+    Sleep,
     Restart,
     ShutDown,
 }

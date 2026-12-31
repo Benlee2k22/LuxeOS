@@ -10,11 +10,13 @@ use luxe_abi::{self as abi, Error, Info, Kind};
 
 use crate::arch::{cpu, percpu};
 use crate::channels::{self, Message};
+use crate::drivers::graphics;
 use crate::files::{self, File, Opened};
+use crate::firmware::FirmwareOwner;
 use crate::memory::SharedMemory;
 use crate::process::{self, Ending, Handle, Item, Launch, Process, StartError};
 use crate::rights::Owner;
-use crate::{console, network, power, reports, sched, screen, streams, timer};
+use crate::{console, firmware, network, power, reports, sched, screen, sound, streams, timer};
 
 /// Most bytes that one call moves to or from a file.
 const LARGEST_PIECE: u64 = 256 * 1024;
@@ -91,11 +93,16 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
                 Item::Folder(_) => info.kind = Kind::Folder,
                 Item::Console => info.kind = Kind::Console,
                 Item::Reader(_) | Item::Writer(_) | Item::Text(_) => {}
+                Item::Sound(sound) => info.size = sound.waiting(),
                 Item::Process(_) => info.kind = Kind::Program,
                 Item::Shared(shared) => {
                     info = Info { size: shared.size(), modified: 0, kind: Kind::Memory };
                 }
-                Item::Listener(_) | Item::Channel(_) | Item::Screen(_) | Item::Network(_) => {
+                Item::Listener(_)
+                | Item::Channel(_)
+                | Item::Screen(_)
+                | Item::Network(_)
+                | Item::Firmware(_) => {
                     info.kind = Kind::Channel;
                 }
             }
@@ -103,7 +110,10 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
         }
         abi::SET_SIZE => {
             let handle = process.handle(a)?;
-            changeable_file(&handle)?.set_size(b)?;
+            match &handle.item {
+                Item::Sound(sound) if b == 0 => sound.forget(),
+                _ => changeable_file(&handle)?.set_size(b)?,
+            }
         }
         abi::LIST => return list(process, a, b, c, d),
         abi::CREATE_FOLDER => files::create_folder(&changeable(process, a, b)?)?,
@@ -164,6 +174,7 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
             match a {
                 abi::POWER_OFF => power::stop_computer(false, process.id),
                 abi::POWER_RESTART => power::stop_computer(true, process.id),
+                abi::POWER_SLEEP => power::sleep()?,
                 _ => return Err(Error::BadValue),
             }
         }
@@ -222,6 +233,18 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
             process.write(a, &memory.screen.to_bytes())?;
             return process.add_handle(Handle::new(Item::Screen(owner), false));
         }
+        abi::SCREEN_SIZE => {
+            let index = usize::try_from(a).map_err(|_| Error::NotFound)?;
+            let (width, height) = graphics::size(index).ok_or(Error::NotFound)?;
+            return Ok(u64::from(width) << 16 | u64::from(height));
+        }
+        abi::SET_SCREEN => {
+            let handle = process.handle(a)?;
+            let Item::Screen(_) = &handle.item else { return Err(Error::WrongKind) };
+            let mut memory = screen::set_size(process, (b, c))?;
+            memory.screen.address = process.map_screen(&memory)?;
+            process.write(d, &memory.screen.to_bytes())?;
+        }
         abi::TAKE_NETWORK => {
             owner.may_manage()?;
             let owner = network::take()?;
@@ -231,6 +254,16 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
             let handle = process.handle(a)?;
             let Item::Network(card) = &handle.item else { return Err(Error::WrongKind) };
             process.write(b, &card.state()?.to_bytes())?;
+        }
+        abi::TAKE_FIRMWARE => {
+            owner.may_manage()?;
+            let owner = firmware::take()?;
+            return process.add_handle(Handle::new(Item::Firmware(owner), true));
+        }
+        abi::FIRMWARE => {
+            let handle = process.handle(a)?;
+            let Item::Firmware(owner) = &handle.item else { return Err(Error::WrongKind) };
+            return use_firmware(process, owner, b, c, d);
         }
         abi::RANDOM => {
             if b > abi::MOST_RANDOM as u64 {
@@ -253,6 +286,16 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
             let Item::Process(program) = &handle.item else { return Err(Error::WrongKind) };
             return Ok(program.id);
         }
+        abi::OPEN_SOUND => {
+            return process.add_handle(Handle::new(Item::Sound(sound::open()?), true));
+        }
+        abi::VOLUME => {
+            if a != abi::VOLUME_LOOK {
+                owner.may_manage()?;
+                sound::set_volume(a)?;
+            }
+            return sound::volume();
+        }
         abi::COPIES => {
             match a {
                 abi::COPIES_LOOK => {}
@@ -262,6 +305,42 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
             return files::copies(a);
         }
         _ => return Err(Error::UnknownCall),
+    }
+    Ok(0)
+}
+
+fn use_firmware(
+    process: &Process,
+    firmware: &FirmwareOwner,
+    what: u64,
+    place: u64,
+    value: u64,
+) -> Result<u64, Error> {
+    const LARGEST: u64 = 4096;
+    let (what, size) = (what & 0xff, what >> 8);
+    let port = || u16::try_from(place).map_err(|_| Error::BadValue);
+    if size > LARGEST {
+        return Err(Error::BadValue);
+    }
+    let mut buffer = [0; LARGEST as usize];
+    let buffer = &mut buffer[..size as usize];
+    match what {
+        abi::FIRMWARE_ROOT => return Ok(firmware.root()),
+        abi::FIRMWARE_READ => {
+            firmware.read_memory(place, buffer)?;
+            process.write(value, buffer)?;
+        }
+        abi::FIRMWARE_WRITE => {
+            process.read(value, buffer)?;
+            firmware.write_memory(place, buffer)?;
+        }
+        abi::FIRMWARE_PORT_READ => return firmware.read_port(port()?, size).map(u64::from),
+        abi::FIRMWARE_PORT_WRITE => firmware.write_port(port()?, size, value as u32)?,
+        abi::FIRMWARE_PCI_READ => return Ok(firmware.read_pci(place).into()),
+        abi::FIRMWARE_REPORT => {
+            firmware.report(text(process, value, size, LARGEST as usize)?);
+        }
+        _ => return Err(Error::BadValue),
     }
     Ok(0)
 }
@@ -355,6 +434,7 @@ fn write(process: &Process, handle: &Handle, offset: u64, from: &[u8]) -> Result
             Ok(())
         }
         Item::Writer(pipe) => pipe.write(from),
+        Item::Sound(sound) => sound.write(from),
         Item::Text(text) => {
             const LONGEST: usize = 1000;
             let more = String::from_utf8_lossy(from);

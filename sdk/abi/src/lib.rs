@@ -157,7 +157,7 @@ pub const NETWORK_STATE: u64 = 41;
 /// length, `MOST_RANDOM` at most. Fails with `Error::NotFound` if the processor
 /// has no source of chance.
 pub const RANDOM: u64 = 42;
-/// Sets the clock until the next start. Values: the seconds that `DATE` returns.
+/// Sets the clock, also the one on the mainboard. Values: the seconds that `DATE` returns.
 pub const SET_DATE: u64 = 43;
 
 /// Asks about the two copies of the system or chooses between them. Values: a
@@ -167,6 +167,49 @@ pub const COPIES: u64 = 44;
 
 /// Returns the number of a program that was started. Values: handle.
 pub const NUMBER: u64 = 45;
+
+/// Starts to play sound. Returns a handle for `WRITE`, which takes frames of two
+/// signed 16-bit numbers, left and right, 48,000 per second, and waits when 500 ms
+/// are ahead. What was written still plays after the handle closes. `INFO` tells how
+/// many bytes still wait, and `SET_SIZE` with 0 forgets them. Fails with
+/// `Error::NotFound` if there is no sound card.
+pub const OPEN_SOUND: u64 = 46;
+/// Asks for the volume or changes it. Values: 0 to 100, plus `SOUND_MUTED`, or
+/// `VOLUME_LOOK`. Returns the volume in the same form.
+pub const VOLUME: u64 = 47;
+pub const SOUND_MUTED: u64 = 256;
+pub const VOLUME_LOOK: u64 = u64::MAX;
+
+/// Lists the sizes that the screen can have. Values: index from 0. Returns width and
+/// height as `width << 16 | height`, or `Error::NotFound` behind the last one. Most
+/// real computers have none, because their screen keeps its size.
+pub const SCREEN_SIZE: u64 = 48;
+/// Changes the size of the screen until the handle closes. Values: handle of the
+/// screen, width, height, and address for a new `Screen`. The old address is gone
+/// afterwards. If the size is not possible, the new `Screen` has the first size.
+pub const SET_SCREEN: u64 = 49;
+
+/// Takes over the firmware's tables and programs. Returns a handle for `FIRMWARE`.
+pub const TAKE_FIRMWARE: u64 = 50;
+/// Does something for a program of the firmware. Values: handle, a `FIRMWARE_` number
+/// plus a size in bytes times 256, a place, and an address or a value. Memory in use and
+/// devices with a driver are out of reach.
+pub const FIRMWARE: u64 = 51;
+
+/// Returns the physical address of the first table.
+pub const FIRMWARE_ROOT: u64 = 0;
+/// Copies physical memory to an address of the program, 4096 bytes at most.
+pub const FIRMWARE_READ: u64 = 1;
+/// Copies memory of the program to a physical address.
+pub const FIRMWARE_WRITE: u64 = 2;
+/// Returns what a port says, which is the place.
+pub const FIRMWARE_PORT_READ: u64 = 3;
+pub const FIRMWARE_PORT_WRITE: u64 = 4;
+/// Returns four bytes of the settings of a device. Place: register, function, device
+/// and bus, one byte each, the register lowest.
+pub const FIRMWARE_PCI_READ: u64 = 5;
+/// Sets the text of `REPORT_POWER`, which is at an address.
+pub const FIRMWARE_REPORT: u64 = 6;
 
 /// Only ask.
 pub const COPIES_LOOK: u64 = 0;
@@ -212,6 +255,14 @@ pub const REPORT_LOG: u64 = 3;
 /// from and written to the disk, received from and sent to the network, free and total bytes for files.
 pub const REPORT_USAGE: u64 = 4;
 
+/// Batteries and temperatures, one per line, with tabs in between. `battery`, percent,
+/// `charging`, `discharging` or `resting`, and minutes until it is full or empty.
+/// `mains` and `yes` or `no`. `temperature`, a name, and tenths of a degree Celsius. What
+/// is unknown is empty, and what does not exist has no line.
+pub const REPORT_POWER: u64 = 5;
+/// The name of the temperature that the processor itself measures.
+pub const PROCESSOR: &str = "Processor";
+
 /// Only ask for the size.
 pub const CONSOLE_SIZE: u64 = 0;
 /// The console offers simple editing and gives programs whole lines. Ctrl+C
@@ -222,6 +273,9 @@ pub const CONSOLE_KEYS: u64 = 2;
 
 pub const POWER_OFF: u64 = 0;
 pub const POWER_RESTART: u64 = 1;
+/// All programs stand still and the screen is black until somebody presses a key or a
+/// mouse button. Returns after that. The memory keeps its contents.
+pub const POWER_SLEEP: u64 = 2;
 
 pub const FINISHED: u8 = 0;
 pub const CRASHED: u8 = 1;

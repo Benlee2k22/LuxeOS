@@ -11,7 +11,8 @@ use luxe_pci::Device;
 use crate::console::MemoryAtStart;
 use crate::sync::SpinLock;
 use crate::{
-    Size, VERSION, drivers, files, line, log, memory, network, percpu, process, sched, timer,
+    Size, VERSION, drivers, files, firmware, line, log, memory, network, percpu, process, sched,
+    timer,
 };
 
 /// What the start-up found out.
@@ -38,6 +39,7 @@ pub fn get(number: u64) -> Result<String, Error> {
         luxe_abi::REPORT_PROGRAMS => Ok(programs()),
         luxe_abi::REPORT_LOG => Ok(log::recent()),
         luxe_abi::REPORT_USAGE => Ok(usage()),
+        luxe_abi::REPORT_POWER => Ok(firmware::power()),
         _ => Err(Error::BadValue),
     }
 }

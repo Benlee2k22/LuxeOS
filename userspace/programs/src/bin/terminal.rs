@@ -120,7 +120,13 @@ fn encode(key: Key, _: Modifiers) -> String {
         Key::End => "\x1b[F".into(),
         Key::Insert => "\x1b[2~".into(),
         Key::Delete => "\x1b[3~".into(),
-        Key::PageUp | Key::PageDown | Key::PrintScreen | Key::Function(_) => String::new(),
+        Key::PageUp
+        | Key::PageDown
+        | Key::PrintScreen
+        | Key::VolumeUp
+        | Key::VolumeDown
+        | Key::Mute
+        | Key::Function(_) => String::new(),
     }
 }
 

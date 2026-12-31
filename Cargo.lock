@@ -3,6 +3,21 @@
 version = 4
 
 [[package]]
+name = "acpi"
+version = "7.0.0-pre2"
+dependencies = [
+ "bit_field",
+ "bitflags 2.13.3",
+ "byteorder",
+ "lock_api",
+ "log",
+ "pci_types",
+ "smallvec",
+ "spinning_top",
+ "static_assertions",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -590,6 +605,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
+name = "lock_api"
+version = "0.4.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+dependencies = [
+ "scopeguard",
+]
+
+[[package]]
 name = "log"
 version = "0.4.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -597,19 +621,19 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "luxe-abi"
-version = "0.0.11"
+version = "0.0.12"
 
 [[package]]
 name = "luxe-acpi"
-version = "0.0.11"
+version = "0.0.12"
 
 [[package]]
 name = "luxe-block"
-version = "0.0.11"
+version = "0.0.12"
 
 [[package]]
 name = "luxe-boot"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-boot-protocol",
  "uefi",
@@ -617,15 +641,15 @@ dependencies = [
 
 [[package]]
 name = "luxe-boot-protocol"
-version = "0.0.11"
+version = "0.0.12"
 
 [[package]]
 name = "luxe-calculator"
-version = "0.0.11"
+version = "0.0.12"
 
 [[package]]
 name = "luxe-desktop-protocol"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-abi",
  "luxe-graphics",
@@ -633,22 +657,29 @@ dependencies = [
 
 [[package]]
 name = "luxe-fat32"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-block",
 ]
 
 [[package]]
+name = "luxe-firmware"
+version = "0.0.12"
+dependencies = [
+ "acpi",
+]
+
+[[package]]
 name = "luxe-graphics"
-version = "0.0.11"
+version = "0.0.12"
 
 [[package]]
 name = "luxe-http"
-version = "0.0.11"
+version = "0.0.12"
 
 [[package]]
 name = "luxe-kernel"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-abi",
  "luxe-acpi",
@@ -662,28 +693,37 @@ dependencies = [
  "luxe-package",
  "luxe-pci",
  "luxe-scheduler",
+ "luxe-sound",
  "luxe-terminal",
  "luxe-usb",
 ]
 
 [[package]]
 name = "luxe-keyboard"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-abi",
 ]
 
 [[package]]
 name = "luxe-memory"
-version = "0.0.11"
+version = "0.0.12"
 
 [[package]]
 name = "luxe-mouse"
-version = "0.0.11"
+version = "0.0.12"
+
+[[package]]
+name = "luxe-music"
+version = "0.0.12"
+dependencies = [
+ "luxe-sound",
+ "nanomp3",
+]
 
 [[package]]
 name = "luxe-network"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-abi",
  "luxe-network-protocol",
@@ -692,11 +732,11 @@ dependencies = [
 
 [[package]]
 name = "luxe-network-protocol"
-version = "0.0.11"
+version = "0.0.12"
 
 [[package]]
 name = "luxe-package"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "ed25519-dalek",
  "miniz_oxide 0.9.1",
@@ -705,11 +745,11 @@ dependencies = [
 
 [[package]]
 name = "luxe-package-logic"
-version = "0.0.11"
+version = "0.0.12"
 
 [[package]]
 name = "luxe-package-programs"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-graphics",
  "luxe-package-logic",
@@ -722,11 +762,11 @@ dependencies = [
 
 [[package]]
 name = "luxe-pci"
-version = "0.0.11"
+version = "0.0.12"
 
 [[package]]
 name = "luxe-pictures"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-graphics",
  "miniz_oxide 0.9.1",
@@ -735,17 +775,20 @@ dependencies = [
 
 [[package]]
 name = "luxe-programs"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-calculator",
  "luxe-desktop-protocol",
+ "luxe-firmware",
  "luxe-graphics",
+ "luxe-music",
  "luxe-network",
  "luxe-network-protocol",
  "luxe-package",
  "luxe-pictures",
  "luxe-sdk",
  "luxe-shell",
+ "luxe-sound",
  "luxe-terminal",
  "luxe-ui",
  "luxe-web",
@@ -755,26 +798,30 @@ dependencies = [
 
 [[package]]
 name = "luxe-scheduler"
-version = "0.0.11"
+version = "0.0.12"
 
 [[package]]
 name = "luxe-sdk"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-abi",
 ]
 
 [[package]]
 name = "luxe-shell"
-version = "0.0.11"
+version = "0.0.12"
+
+[[package]]
+name = "luxe-sound"
+version = "0.0.12"
 
 [[package]]
 name = "luxe-terminal"
-version = "0.0.11"
+version = "0.0.12"
 
 [[package]]
 name = "luxe-tls"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-http",
  "rustls",
@@ -784,7 +831,7 @@ dependencies = [
 
 [[package]]
 name = "luxe-ui"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-abi",
  "luxe-graphics",
@@ -792,14 +839,14 @@ dependencies = [
 
 [[package]]
 name = "luxe-usb"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-mouse",
 ]
 
 [[package]]
 name = "luxe-web"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "getrandom 0.4.4",
  "luxe-abi",
@@ -812,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "luxe-window"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-abi",
  "luxe-desktop-protocol",
@@ -823,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "luxe-window-manager"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "luxe-graphics",
 ]
@@ -853,6 +900,21 @@ dependencies = [
  "adler2",
  "simd-adler32",
 ]
+
+[[package]]
+name = "nanomp3"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "acd9a8d0592a17ee5211aae2f976e6dc2f6846135d1f49665b3f19a7afd23435"
+dependencies = [
+ "nanomp3-core",
+]
+
+[[package]]
+name = "nanomp3-core"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63fa2238e662d3d3c1a71168b3278f23422cf9bf76f6943ee6b1c2581d74eb5c"
 
 [[package]]
 name = "num-traits"
@@ -901,6 +963,16 @@ name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+
+[[package]]
+name = "pci_types"
+version = "0.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0c2a105c657261a938ff68ee231c199a3d80eef33976004829de761ef5b1a9b"
+dependencies = [
+ "bit_field",
+ "bitflags 2.13.3",
+]
 
 [[package]]
 name = "pem-rfc7468"
@@ -1157,6 +1229,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "scopeguard"
+version = "1.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
 name = "sec1"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1259,6 +1337,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "smallvec"
+version = "1.16.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6aa7f1a21ff270100763253ce249fb77ec7838eb9cf1607f9ce5c900478484e"
+
+[[package]]
 name = "smoltcp"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1270,6 +1354,15 @@ dependencies = [
  "defmt",
  "heapless",
  "managed",
+]
+
+[[package]]
+name = "spinning_top"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9cf02766a1eb909bc7653557c66b384e44edc3ad979e6257c6173c65ea51bc7d"
+dependencies = [
+ "lock_api",
 ]
 
 [[package]]
@@ -1287,6 +1380,12 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "static_assertions"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "subtle"
@@ -1537,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.0.11"
+version = "0.0.12"
 dependencies = [
  "fontdue",
  "getrandom 0.4.4",

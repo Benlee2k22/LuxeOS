@@ -12,7 +12,9 @@ use luxe_programs::settings::{self, App, Quality, Settings, Shortcut};
 use luxe_sdk::abi::{InputEvent, Key, Modifiers};
 use luxe_sdk::files::Handle;
 use luxe_sdk::messages::{Listener, OwnScreen, Source, wait_any};
+use luxe_sdk::power::{self, Battery, Power, State};
 use luxe_sdk::programs::{Ending, Program};
+use luxe_sdk::sound::{self, Sound, Volume};
 use luxe_sdk::streams::{ERRORS, pipe};
 use luxe_sdk::system::{Copies, Other};
 use luxe_sdk::{Error, files, system, time};
@@ -29,7 +31,7 @@ use crate::menu::{Choice, Menu};
 use crate::pointer::{Pointer, Shape};
 use crate::shortcuts::{self, Grid};
 use crate::start::{Hit, Start};
-use crate::status::{self, MOST_NOTES, Note, Status};
+use crate::status::{self, LOW, MOST_NOTES, Note, Status};
 use crate::taskbar::{Contents, Item, Taskbar};
 
 /// Shortest time between two pictures, in microseconds. Enough for screens
@@ -103,6 +105,18 @@ pub struct Desktop {
     /// Tells about changes of the network. Missing without a card.
     watcher: Option<Watcher>,
     network: Option<luxe_web::Status>,
+    /// Missing without a sound card.
+    volume: Option<Volume>,
+    /// Missing without a battery.
+    power: Option<Battery>,
+    /// When to look at the battery again.
+    power_at: u64,
+    /// Somebody was told that the battery is almost empty.
+    is_warned: bool,
+    /// The mouse moves the slider for the volume.
+    is_sliding: bool,
+    /// The sound of a new message, once it was needed.
+    chime: Vec<[i16; 2]>,
     /// When to look for the network service again.
     next_try: u64,
     /// When it is certain that this version of Luxe OS works.
@@ -140,15 +154,27 @@ pub struct Desktop {
     longest: u64,
 }
 
+/// Sets the volume that the person chose last.
+fn restore_volume(settings: &Settings) -> Option<Volume> {
+    sound::volume()?;
+    let volume = Volume { level: settings.volume, is_muted: settings.is_muted };
+    sound::set_volume(volume).ok().map(|()| volume)
+}
+
 impl Desktop {
-    pub fn new(screen: OwnScreen, listener: Listener, fonts: Fonts) -> Self {
+    pub fn new(mut screen: OwnScreen, listener: Listener, fonts: Fonts) -> Self {
+        let settings = Settings::load();
+        if let Some((width, height)) = settings.screen {
+            let _ = screen.set_size(width, height);
+        }
         let scale = screen.info.scale as i32;
         let area = Rect::new(0, 0, screen.info.width as i32, screen.info.height as i32);
         let units = Units::new(area, scale);
-        let settings = Settings::load();
+        let volume = restore_volume(&settings);
+        let power = Power::read().battery();
         let apps = settings::installed_apps();
         let shown_apps: Vec<usize> = (0..apps.len()).filter(|&index| apps[index].pinned).collect();
-        let taskbar = Taskbar::new(area, units, &shown_apps);
+        let taskbar = Taskbar::new(area, units, &shown_apps, power.is_some());
         // Windows stay above the taskbar.
         let free = Rect { height: taskbar.area.y - units.px(8), ..area };
         let position = (area.width / 2, area.height / 2);
@@ -183,6 +209,12 @@ impl Desktop {
             has_news: false,
             watcher: None,
             network: None,
+            volume,
+            power,
+            power_at: 0,
+            is_warned: false,
+            is_sliding: false,
+            chime: Vec::new(),
             next_try: 0,
             keep_at: Some(time() + PROOF),
             update_at: time() + FIRST_LOOK,
@@ -244,6 +276,8 @@ impl Desktop {
             self.check_programs();
             self.check_leaving();
             self.check_network();
+            self.check_volume();
+            self.check_power();
             self.check_version();
             self.check_updates();
             self.check_time();
@@ -263,6 +297,7 @@ impl Desktop {
                 continue;
             }
             let mut until = self.next_minute.min(self.update_at);
+            until = until.min(self.power_at);
             until = until.min(self.keep_at.unwrap_or(u64::MAX));
             if self.watcher.is_none() {
                 until = until.min(self.next_try);
@@ -308,6 +343,7 @@ impl Desktop {
         let program = match path {
             _ if is_folder => "files",
             path if luxe_pictures::is_picture(path) => "photos",
+            path if luxe_music::is_song(path) => "music",
             _ => "notes",
         };
         self.launch(program, &arguments);
@@ -384,6 +420,9 @@ impl Desktop {
         }
         let time = self.settings.clock(system::date());
         self.notes.push(Note { title, text, time });
+        if self.settings.sounds {
+            self.play_chime();
+        }
         self.has_news = self.status.is_none();
         self.damage.add(self.taskbar.place(Item::Clock));
         if self.status.is_some() {
@@ -527,7 +566,12 @@ impl Desktop {
                 Some(Item::Start) => Some("Start".into()),
                 Some(Item::Search) => Some("Search".into()),
                 Some(Item::Network) => Some(status::network(self.network.as_ref()).1.into()),
-                Some(Item::Sound) => Some("No sound yet".into()),
+                Some(Item::Battery) => self.power.map(|battery| status::battery(battery).0),
+                Some(Item::Sound) => Some(match self.volume {
+                    None => "No sound".into(),
+                    Some(Volume { is_muted: true, .. }) => "Sound is off".into(),
+                    Some(Volume { level, .. }) => format!("Volume {level}%"),
+                }),
                 _ => None,
             };
             if let (Some(text), Some(item)) = (text, self.taskbar.hovered) {
@@ -563,9 +607,43 @@ impl Desktop {
         Rect::new(area.right() - u.px(46) - u.px(560), u.px(24), u.px(566), u.px(146))
     }
 
+    /// Changes the size of the screen, and everything that depends on it.
+    fn change_screen(&mut self, (width, height): (u32, u32)) {
+        if let Err(e) = self.screen.set_size(width, height) {
+            // There is nothing to draw on any more.
+            luxe_sdk::fail!("The screen has a problem: {e}");
+        }
+        let (area, scale) = (self.area(), self.screen.info.scale as i32);
+        self.menu = None;
+        self.start = None;
+        self.status = None;
+        self.ghosts.clear();
+        self.preview = None;
+        self.tooltip = None;
+        self.icon_drag = None;
+        self.units = Units::new(area, scale);
+        self.taskbar = Taskbar::new(area, self.units, &self.shown_apps, self.power.is_some());
+        // Windows stay above the taskbar.
+        let free = Rect { height: self.taskbar.area.y - self.units.px(8), ..area };
+        self.grid = Grid::new(free, self.units);
+        self.manager.set_screen(free, scale);
+        self.picture = vec![0; (area.width * area.height) as usize];
+        self.wallpaper = Wallpaper::load(area, self.settings.own_wallpaper);
+        self.pointer = Pointer::new(Shape::Arrow, scale);
+        self.icons = Icons::default();
+        self.position = (self.position.0.min(area.width - 1), self.position.1.min(area.height - 1));
+        self.drawn_position = Rect::default();
+        self.damage = Damage::new();
+        self.damage.add(area);
+    }
+
     fn reload(&mut self) {
         self.reload_apps();
         self.settings = Settings::load();
+        let now = (self.screen.info.width, self.screen.info.height);
+        if let Some(size) = self.settings.screen.filter(|size| *size != now) {
+            self.change_screen(size);
+        }
         if self.wallpaper.is_outdated(self.settings.own_wallpaper) {
             self.wallpaper = Wallpaper::load(self.area(), self.settings.own_wallpaper);
         }
@@ -756,7 +834,8 @@ impl Desktop {
                 self.toggle_start();
             }
             self.has_news = false;
-            let status = Status::new(self.taskbar.area, self.units, self.notes.len());
+            let status =
+                Status::new(self.taskbar.area, self.units, self.notes.len(), self.power.is_some());
             let area = self.panel_area(status.area);
             self.status = Some(status);
             self.damage.add(area);
@@ -856,6 +935,7 @@ impl Desktop {
             Some(("Lock".into(), Choice::Lock)),
             Some(("Leave the desktop".into(), Choice::Leave)),
             None,
+            Some(("Sleep".into(), Choice::Sleep)),
             Some(("Restart".into(), Choice::Restart)),
             Some(("Shut down".into(), Choice::ShutDown)),
         ];
@@ -906,6 +986,12 @@ impl Desktop {
                 self.ghosts.clear();
                 self.is_locked = true;
                 self.damage.add(self.area());
+            }
+            Choice::Sleep => {
+                self.close_panels();
+                if let Err(e) = power::sleep() {
+                    self.notify("Cannot sleep".into(), e.to_string());
+                }
             }
             Choice::Leave | Choice::Restart | Choice::ShutDown => self.leave(choice),
             Choice::Screenshot => self.take_screenshot(),
@@ -959,7 +1045,7 @@ impl Desktop {
     fn use_taskbar(&mut self, item: Item) {
         match item {
             Item::Start | Item::Search => self.toggle_start(),
-            Item::Network | Item::Sound | Item::Clock => self.toggle_status(),
+            Item::Network | Item::Sound | Item::Battery | Item::Clock => self.toggle_status(),
             Item::App(index) => {
                 self.close_panels();
                 let Some(program) = self.apps.get(index).map(|app| app.program.clone()) else {
@@ -978,6 +1064,118 @@ impl Desktop {
                 }
             }
         }
+    }
+
+    // Sound.
+
+    /// Notices when somebody else changes the volume.
+    fn check_power(&mut self) {
+        let now = time();
+        if now < self.power_at {
+            return;
+        }
+        // The first answer needs a moment after the start. After that, a computer
+        // without a battery does not need many looks.
+        self.power_at = now
+            + match self.power {
+                Some(_) => 10_000_000,
+                None if now < 30_000_000 => 2_000_000,
+                None => 60_000_000,
+            };
+        let new = Power::read().battery();
+        if new == self.power {
+            return;
+        }
+        let has_changed = new.is_some() != self.power.is_some();
+        self.power = new;
+        if has_changed {
+            let (area, has_battery) = (self.area(), new.is_some());
+            self.taskbar = Taskbar::new(area, self.units, &self.shown_apps, has_battery);
+            self.damage.add(self.taskbar.area);
+        }
+        self.damage.add(self.taskbar.place(Item::Battery));
+        if self.status.is_some() {
+            self.toggle_status();
+            self.toggle_status();
+        }
+        let low = new.filter(|battery| {
+            battery.state == State::Discharging && battery.percent.is_some_and(|p| p <= LOW)
+        });
+        if let Some(battery) = low.filter(|_| !self.is_warned) {
+            self.notify(status::battery(battery).0, "Plug in the computer soon".into());
+        }
+        self.is_warned = low.is_some();
+    }
+
+    /// The computer has slept, and nothing is left on the screen.
+    fn wake_up(&mut self) {
+        (self.next_minute, self.power_at) = (0, 0);
+        self.logo_key = false;
+        self.damage.add(self.area());
+    }
+
+    fn check_volume(&mut self) {
+        let new = sound::volume();
+        if new != self.volume {
+            self.volume = new;
+            if let Some(Volume { level, is_muted }) = new {
+                (self.settings.volume, self.settings.is_muted) = (level, is_muted);
+            }
+            self.show_volume();
+        }
+    }
+
+    fn show_volume(&mut self) {
+        self.damage.add(self.taskbar.place(Item::Sound));
+        if let Some(status) = &self.status {
+            self.damage.add(status.area);
+        }
+    }
+
+    fn set_volume(&mut self, volume: Volume) {
+        if self.volume.is_some_and(|old| old != volume) && sound::set_volume(volume).is_ok() {
+            self.volume = Some(volume);
+            (self.settings.volume, self.settings.is_muted) = (volume.level, volume.is_muted);
+            self.show_volume();
+        }
+    }
+
+    fn change_volume(&mut self, by: i32) {
+        if let Some(Volume { level, .. }) = self.volume {
+            let level = (i32::from(level) + by).clamp(0, 100) as u8;
+            self.set_volume(Volume { level, is_muted: false });
+        }
+    }
+
+    fn toggle_sound(&mut self) {
+        if let Some(volume) = self.volume {
+            self.set_volume(Volume { is_muted: !volume.is_muted, ..volume });
+            self.save();
+        }
+    }
+
+    fn slide(&mut self, x: i32) {
+        if let Some(status) = &self.status {
+            let level = status.level_at(x);
+            self.set_volume(Volume { level, is_muted: false });
+        }
+    }
+
+    /// Whether the mouse is where the wheel changes the volume.
+    fn is_on_volume(&self) -> bool {
+        let (x, y) = self.position;
+        self.taskbar.at(x, y) == Some(Item::Sound)
+            || self.status.as_ref().is_some_and(|status| status.is_on_slider(x, y))
+    }
+
+    fn play_chime(&mut self) {
+        // Without a card, there is nothing to hear.
+        let Ok(sound) = Sound::open() else { return };
+        if self.chime.is_empty() {
+            self.chime = luxe_sound::chime();
+        }
+        // Short enough to never wait.
+        let _ = sound.play(&self.chime);
     }
 
     // Mouse and keyboard.
@@ -1013,12 +1211,16 @@ impl Desktop {
             }
             InputEvent::Button { button, pressed: true } => self.handle_press(button),
             InputEvent::Button { button, pressed: false } => self.handle_release(button),
+            InputEvent::Woken => self.wake_up(),
             InputEvent::Wheel { steps } => {
                 if let Some(start) = &mut self.start
                     && start.area.contains(self.position.0, self.position.1)
                 {
                     start.scroll(steps);
                     self.damage.add(start.area);
+                } else if self.is_on_volume() {
+                    self.change_volume(steps * 4);
+                    self.save();
                 } else if let Some(id) = self.over {
                     self.send_pointer(id, PointerAction::Wheel(steps));
                 }
@@ -1080,6 +1282,9 @@ impl Desktop {
                 self.damage.add(menu.area);
             }
             return;
+        }
+        if self.is_sliding {
+            return self.slide(x);
         }
         if self.move_icon() {
             return;
@@ -1156,6 +1361,18 @@ impl Desktop {
             }
             return;
         }
+        if button == 0
+            && self.volume.is_some()
+            && let Some(status) = &self.status
+        {
+            if status.is_on_slider(x, y) {
+                self.is_sliding = true;
+                return self.slide(x);
+            }
+            if status.speaker.contains(x, y) {
+                return self.toggle_sound();
+            }
+        }
         if self.is_on_panel(x, y) {
             match (button, self.taskbar.at(x, y)) {
                 (0, Some(item)) => self.use_taskbar(item),
@@ -1224,6 +1441,12 @@ impl Desktop {
         if self.menu.is_some() {
             return self.use_menu();
         }
+        if button == 0 && core::mem::take(&mut self.is_sliding) {
+            // So that everybody hears how loud it is now.
+            self.play_chime();
+            self.save();
+            return;
+        }
         if let Some(drag) = self.icon_drag.take_if(|_| button == 0)
             && drag.moving
         {
@@ -1288,6 +1511,15 @@ impl Desktop {
         }
         if self.status.is_some() && key == Key::Escape {
             return self.toggle_status();
+        }
+        match key {
+            Key::VolumeUp => self.change_volume(5),
+            Key::VolumeDown => self.change_volume(-5),
+            Key::Mute => return self.toggle_sound(),
+            _ => {}
+        }
+        if matches!(key, Key::VolumeUp | Key::VolumeDown) {
+            return self.save();
         }
         if key == Key::PrintScreen {
             return self.take_screenshot();
@@ -1429,7 +1661,7 @@ impl Desktop {
         let is_shown = |index: &usize| self.apps[*index].pinned || states[*index].0;
         let shown: Vec<usize> = (0..self.apps.len()).filter(is_shown).collect();
         if shown != self.shown_apps {
-            self.taskbar = Taskbar::new(self.area(), self.units, &shown);
+            self.taskbar = Taskbar::new(self.area(), self.units, &shown, self.power.is_some());
             self.shown_apps = shown;
             self.damage.add(self.taskbar.area);
             self.tooltip_at = None;
@@ -1628,6 +1860,8 @@ impl Desktop {
             start_is_open: self.start.is_some(),
             panel_is_open: self.status.is_some(),
             network: status::network(self.network.as_ref()).0,
+            sound: status::sound(self.volume),
+            battery: self.power,
             has_news: self.has_news,
         };
         let is_shown = |target| !self.ghosts.iter().any(|ghost| ghost.hides(target));
@@ -1636,7 +1870,8 @@ impl Desktop {
             start.draw(surface, fonts, icons, shadow, glass);
         }
         if let Some(status) = self.status.as_ref().filter(|_| is_shown(Target::Status)) {
-            let contents = (&*self.date, &self.notes, self.network.as_ref());
+            let contents =
+                (&*self.date, &self.notes, self.network.as_ref(), self.volume, self.power);
             status.draw(surface, contents, fonts, icons, shadow, glass);
         }
         let now = time();

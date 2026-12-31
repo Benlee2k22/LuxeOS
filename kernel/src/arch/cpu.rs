@@ -27,6 +27,12 @@ pub unsafe fn write_msr(register: u32, value: u64) {
     }
 }
 
+/// How many bits a physical address has.
+pub fn physical_bits() -> u32 {
+    const SIZES: u32 = 0x8000_0008;
+    if __cpuid(0x8000_0000).eax < SIZES { 36 } else { (__cpuid(SIZES).eax & 0xff).min(52) }
+}
+
 /// Puts the current processor into the mode the kernel expects.
 pub fn init() {
     // PAT entry 4 is write-combining, as the bootloader set it on the first
@@ -145,13 +151,15 @@ pub fn identify() -> Cpu {
 ///
 /// Some hide themselves from the processor's feature list. VirtualBox does so
 /// for unknown systems, but the maker's name in its ACPI tables gives it away.
+pub const REAL: &str = "No virtual machine detected";
+
 pub fn platform(acpi_maker: Option<[u8; 6]>) -> &'static str {
     if acpi_maker == Some(*b"VBOX  ") {
         return "Virtual machine, VirtualBox";
     }
     const HYPERVISOR: u32 = 1 << 31;
     if __cpuid(1).ecx & HYPERVISOR == 0 {
-        return "No virtual machine detected";
+        return REAL;
     }
     let r = __cpuid(0x4000_0000);
     let mut id = [0; 12];

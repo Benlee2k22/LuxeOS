@@ -1,0 +1,16 @@
+[package]
+name = "luxe-music"
+description = "Reads songs in WAV and MP3 files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+luxe-sound.workspace = true
+nanomp3 = { version = "0.2", default-features = false, features = ["alloc"] }
+
+[lints]
+workspace = true

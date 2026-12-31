@@ -5,7 +5,7 @@ The owner works on Windows. Tagline: "More performance. Less noise."
 
 ## Status
 
-Phases 1 to 10 are complete. Phase 11 comes in parts: USB is done at version 0.0.11,
+Phases 1 to 10 are complete. Phase 11 comes in parts: USB (0.0.11) and sound (0.0.12) are done,
 and ROADMAP.md lists the rest. **Stop for review after each part.**
 
 **The secret key** that signs packages is in `signing-key/luxe-os.key` on the owner's PC,
@@ -127,6 +127,20 @@ allowed pushing finished phases to `main`.
 - After changes to the USB driver, plug devices in and out at random moments, also while
   a file is being read. QEMU deletes a `-drive` with its device, so use `-blockdev`.
 - The thread that listens to USB keyboards must never wait for anything else.
+- Signals that cannot be turned off (NMI) can come while a lock is held or before `swapgs`.
+  Their handler must use neither locks nor `percpu`.
+- A driver on a shared interrupt line must calm its device and then call `lines::rearm`,
+  or all others on that line stay deaf.
+- Never remove the number of a shared line while it is turned off, or the I/O APIC waits for
+  an answer forever. Everybody on a line calls `lines::rearm` with its own index, and
+  `Signal::begin` comes before the command that causes the interrupt.
+- `third-party/` holds changed copies of libraries. Keep changes small, and list every one in
+  `CHANGES.md` there. It is neither formatted nor linted.
+- The kernel must never run or interpret code of the firmware. That is the job of the program
+  `firmware`.
+- While the computer sleeps, threads of programs stand still wherever they are, maybe with a
+  mutex. What wakes the computer must not need one.
+- A program with the whole screen must draw everything again after `InputEvent::Woken`.
 - Interrupt handlers must not allocate memory or draw.
 - The `input-test` build copies the screen to the log as lines with `screen:`.
 - Never log typed text outside the `input-test` feature. It is private.

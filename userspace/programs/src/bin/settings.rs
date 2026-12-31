@@ -16,7 +16,8 @@ use luxe_network_protocol::parse_address;
 use luxe_programs::packages::{UPDATE_CHOICES, Updates};
 use luxe_programs::settings::{self, BIN, OWN_WALLPAPER, QUALITIES, Settings};
 use luxe_programs::{size, walk};
-use luxe_sdk::system::{Report, report};
+use luxe_sdk::sound::{self, Sound, Volume};
+use luxe_sdk::system::{self, Report, report};
 use luxe_sdk::{arguments, files};
 use luxe_ui::{App, Cell, Element, TextStyle, button, row, text};
 use luxe_web::{Shown, Status, Watcher};
@@ -25,6 +26,11 @@ luxe_sdk::program!(main);
 
 #[derive(Clone)]
 enum Message {
+    Screen(usize),
+    Volume(i32),
+    Mute,
+    Sounds,
+    Listen,
     Page(usize),
     Quality(usize),
     Animations,
@@ -88,12 +94,15 @@ impl Draft {
     }
 }
 
-const PAGES: [&str; 7] = ["Look", "Clock", "Network", "Updates", "Person", "Storage", "About"];
+const PAGES: [&str; 8] =
+    ["Look", "Clock", "Sound", "Network", "Updates", "Person", "Storage", "About"];
 /// Places in that list.
-const NETWORK: usize = 2;
-const UPDATES: usize = 3;
-const STORAGE: usize = 5;
-const ABOUT: usize = 6;
+const SOUND: usize = 2;
+const NETWORK: usize = 3;
+const UPDATES: usize = 4;
+const PERSON: usize = 5;
+const STORAGE: usize = 6;
+const ABOUT: usize = 7;
 
 struct Page {
     page: usize,
@@ -102,6 +111,8 @@ struct Page {
     /// The settings on the disk are older.
     changed: bool,
     problem: String,
+    /// Sizes that the screen can have.
+    sizes: Vec<(u32, u32)>,
     open: Option<String>,
     /// Names and values, from when the page was opened.
     facts: Vec<(String, String)>,
@@ -166,6 +177,25 @@ impl Page {
             chosen: usize::from(s.own_wallpaper),
             message: Message::Wallpaper,
         };
+        let items = self.sizes.iter().enumerate().map(|(index, size)| Element::Item {
+            cells: vec![Cell {
+                text: format!("{} × {}", size.0, size.1),
+                width: 0,
+                right: false,
+                quiet: false,
+            }],
+            selected: s.screen == Some(*size),
+            message: Some(Message::Screen(index)),
+        });
+        let about = if self.sizes.is_empty() {
+            "This screen keeps the size that the computer has chosen"
+        } else {
+            "Changes at once. Windows stay open"
+        };
+        let mut screen = vec![text(about, TextStyle::Quiet)];
+        if !self.sizes.is_empty() {
+            screen.push(Element::Column { gap: 2, padding: 0, children: items.collect() });
+        }
         vec![
             card(
                 "Wallpaper",
@@ -209,6 +239,7 @@ impl Page {
                     ),
                 ],
             ),
+            card("Size of the screen", screen),
         ]
     }
 
@@ -245,6 +276,40 @@ impl Page {
                 ],
             ),
             card("Time zone", vec![about, zones]),
+        ]
+    }
+
+    fn sound(&self) -> Vec<Element<Message>> {
+        let Some(volume) = sound::volume() else {
+            let about = "There is no sound card that Luxe OS knows";
+            return vec![card("Sound", vec![text(about, TextStyle::Quiet)])];
+        };
+        let slider =
+            Element::Slider { value: volume.level.into(), max: 100, message: Message::Volume };
+        let level = format!("{}%", volume.level);
+        vec![
+            card(
+                "Volume",
+                vec![
+                    row(vec![slider, text(level, TextStyle::Body)]),
+                    setting(
+                        "Sound",
+                        "Off means silence for all programs",
+                        toggle(!volume.is_muted, Message::Mute),
+                    ),
+                ],
+            ),
+            card(
+                "Messages",
+                vec![
+                    setting(
+                        "Play a sound for new messages",
+                        "Two soft notes",
+                        toggle(self.settings.sounds, Message::Sounds),
+                    ),
+                    setting("Listen to it", "", button("Play", Message::Listen)),
+                ],
+            ),
         ]
     }
 
@@ -422,6 +487,7 @@ impl Page {
                 let folders = [
                     ("Documents", settings::DOCUMENTS),
                     ("Pictures", settings::PICTURES),
+                    ("Music", settings::MUSIC),
                     ("Bin", BIN),
                     ("Settings", "/settings"),
                 ];
@@ -448,9 +514,10 @@ impl App for Page {
         let mut children = match self.page {
             0 => self.look(),
             1 => self.clock(),
+            SOUND => self.sound(),
             NETWORK => self.connection(),
             UPDATES => self.updates_page(),
-            4 => self.person(),
+            PERSON => self.person(),
             STORAGE => self.storage(),
             _ => self.about(),
         };
@@ -524,6 +591,27 @@ impl App for Page {
                 }
                 s.own_wallpaper = index == 1;
             }
+            Message::Screen(index) => s.screen = self.sizes.get(index).copied().or(s.screen),
+            Message::Volume(level) => {
+                let level = level.clamp(0, 100) as u8;
+                (s.volume, s.is_muted) = (level, false);
+                let _ = sound::set_volume(Volume { level, is_muted: false });
+                self.problem.clear();
+                // The desktop notices the volume by itself.
+                let _ = s.save();
+                return;
+            }
+            Message::Mute => {
+                s.is_muted = !s.is_muted;
+                let _ = sound::set_volume(Volume { level: s.volume, is_muted: s.is_muted });
+            }
+            Message::Sounds => s.sounds = !s.sounds,
+            Message::Listen => {
+                if let Ok(sound) = Sound::open() {
+                    let _ = sound.play(&luxe_sound::chime());
+                }
+                return;
+            }
             Message::Quality(index) => s.quality = QUALITIES[index.min(2)].0,
             Message::Animations => s.animations = !s.animations,
             Message::LongClock => s.long_clock = !s.long_clock,
@@ -564,6 +652,7 @@ fn main() {
         settings: Settings::load(),
         changed: false,
         problem: String::new(),
+        sizes: system::screen_sizes(),
         open: None,
         facts: Vec::new(),
         space: (0, 0),

@@ -57,6 +57,17 @@ pub unsafe fn write_16(address: u16, value: u16) {
     }
 }
 
+/// Reads a 32-bit port, which must be one without side effects.
+pub fn read_32(address: u16) -> u32 {
+    let value;
+    // SAFETY: the kernel runs in ring 0, and the caller names a harmless port.
+    unsafe {
+        asm!("in eax, dx", in("dx") address, out("eax") value,
+            options(nomem, nostack, preserves_flags));
+    }
+    value
+}
+
 /// Writes to a 32-bit port.
 ///
 /// # Safety

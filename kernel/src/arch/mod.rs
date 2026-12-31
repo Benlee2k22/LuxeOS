@@ -13,4 +13,5 @@ pub mod rtc;
 pub mod smp;
 pub mod switch;
 pub mod syscall;
+pub mod temperature;
 pub mod tlb;

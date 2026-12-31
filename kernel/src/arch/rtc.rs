@@ -1,13 +1,19 @@
-//! The battery-powered clock on the mainboard. Only read once, at start-up.
+//! The battery-powered clock on the mainboard.
 
 use luxe_abi::Date;
 
 use super::port::Port;
+use crate::sync::SpinLock;
+
+/// Two ports belong together: one selects a register, the other one shows it.
+static PORTS: SpinLock<()> = SpinLock::new(());
 
 /// Reads the clock, which PCs usually set to local time. Returns `None` if its
 /// answer makes no sense.
 pub fn read() -> Option<Date> {
-    // SAFETY: only start-up code uses these ports. They cannot change memory.
+    let _guard = PORTS.lock();
+    // SAFETY: only the holder of the lock uses these ports. They cannot change
+    // memory.
     let (select, data) = unsafe { (Port::new(0x70), Port::new(0x71)) };
     let register = |number: u8| {
         select.write(number);
@@ -46,4 +52,36 @@ pub fn read() -> Option<Date> {
     let date = Date { year: 2000 + u16::from(year), month, day, hour, minute, second };
     let valid = (1..=12).contains(&month) && (1..=31).contains(&day) && hour < 24 && minute < 60;
     valid.then_some(date)
+}
+
+/// Sets the clock, in whatever way it keeps its values.
+pub fn write(date: Date) {
+    const STOPPED: u8 = 1 << 7;
+    const MODE: u8 = 0x0b;
+    let _guard = PORTS.lock();
+    // SAFETY: as in `read`.
+    let (select, data) = unsafe { (Port::new(0x70), Port::new(0x71)) };
+    let set = |number: u8, value: u8| {
+        select.write(number);
+        data.write(value);
+    };
+    select.write(MODE);
+    let mode = data.read();
+    let mut hour = date.hour;
+    let mut afternoon = 0;
+    if mode & 1 << 1 == 0 {
+        afternoon = u8::from(hour >= 12) << 7;
+        hour = (hour + 11) % 12 + 1;
+    }
+    let year = (date.year % 100) as u8;
+    let values = [date.second, date.minute, hour, date.day, date.month, year];
+    let is_decimal = mode & 1 << 2 == 0;
+    let mut values = values.map(|v| if is_decimal { ((v / 10) << 4) | (v % 10) } else { v });
+    values[2] |= afternoon;
+    // It stands still while the values change.
+    set(MODE, mode | STOPPED);
+    for (number, value) in [0x00, 0x02, 0x04, 0x07, 0x08, 0x09].into_iter().zip(values) {
+        set(number, value);
+    }
+    set(MODE, mode & !STOPPED);
 }

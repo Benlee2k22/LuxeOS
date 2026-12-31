@@ -11,6 +11,28 @@ Only real measurements go in this file, with the setup they came from.
 | Base installation | below 3 GB | No installer yet |
 | Boot time | below 5 s on suitable hardware | Not measured on hardware |
 
+## 0.0.12 (31 December 2026)
+
+Measured in QEMU without hardware acceleration:
+
+| What | Result |
+|---|---|
+| Download of 5.7 MB, each of the five network cards | 11 to 14 MB/s |
+| Answers to ping over a shared interrupt line | 0.3 to 0.7 ms |
+| Interrupts on shared lines during a whole start | 31 to 57 |
+| Processor time of the virtual machine while Luxe OS sleeps | 0.4% of one core |
+| Reading battery and temperature once (host processor, imitated controller) | 0.01 ms |
+
+What the virtual sound cards of QEMU have recorded, and what shared interrupts change:
+
+| What | Result |
+|---|---|
+| Tone of 440 Hz, volume 100 | 440.0 Hz for 1.00 s, everything else at least 77 dB quieter |
+| WAV file of 600 Hz while all cores count primes | 600.0 Hz, everything else at least 73 dB quieter |
+| Answer to a ping, Intel card on the old chipset | 0.4 ms, before up to 10 ms |
+| Wake-ups in two quiet seconds, same machine | 3, before about 100 |
+| MP3 file of 8 s, 330 Hz | 330.0 Hz for 8.00 s, everything else at least 58 dB quieter |
+
 ## 0.0.11 (31 December 2026)
 
 Same QEMU setup as 0.0.1 below.

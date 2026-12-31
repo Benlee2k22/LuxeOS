@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.0.12 (31 December 2026)
+
+The second part of phase 11: sound, screen sizes, network cards, batteries and sleep.
+
+- Drivers for Intel HD Audio, which nearly every PC has, and for AC'97
+- All programs can play at the same time, and one volume counts for all of them
+- Volume in the panel above the clock, with the mouse wheel on the speaker in the
+  taskbar, with the volume keys, in Settings and with the command `volume`
+- Music plays MP3 and WAV files, one after the other
+- The command `play` plays a file or a tone
+- A soft sound for new messages, which can be turned off
+- Chipsets without messages, such as the one of VirtualBox, now send interrupts for
+  disks, network cards and USB over shared lines. Nothing has to be asked again and again
+- A new version of Luxe OS that hangs is restarted by a watchdog, and the old version
+  comes back without anybody's help
+- The time from the internet also sets the clock on the mainboard, and the command
+  `date 2027-01-31 18:30` sets both by hand
+- Settings, Look changes the size of the screen, up to 3840 × 2160, in virtual machines
+- Drivers for Intel's gigabit cards (82576, I350, I210, I211) and for Realtek cards
+- Laptops: the taskbar shows the battery, and a message comes at 10%. Task Manager and
+  the command `battery` show temperatures
+- Sleep, in the menu of the power button and as the command `sleep`. A key or a mouse
+  button wakes the computer
+
 ## 0.0.11 (31 December 2026)
 
 The first part of phase 11: USB.

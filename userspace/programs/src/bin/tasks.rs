@@ -15,6 +15,8 @@ use alloc::vec::Vec;
 
 use luxe_programs::settings::{self, App as Installed};
 use luxe_programs::size;
+use luxe_sdk::abi::PROCESSOR;
+use luxe_sdk::power::Power;
 use luxe_sdk::programs;
 use luxe_sdk::system::{Report, report};
 use luxe_ui::{App, Cell, Element, TextStyle, button, row, text};
@@ -80,6 +82,8 @@ struct Tasks {
     processor: Vec<i32>,
     memory: Vec<i32>,
     system: Vec<(String, String)>,
+    /// Degrees Celsius.
+    temperature: Option<i32>,
 }
 
 const PAGES: [&str; 3] = ["Programs", "Performance", "This PC"];
@@ -164,10 +168,16 @@ impl Tasks {
             ];
         }
         remember(&mut self.memory, (now.memory_used * 1000 / now.memory_total) as i32);
+        let power = Power::read();
+        self.temperature = power.temperature();
         if self.page == 2 {
             let text = report(Report::System).unwrap_or_default();
             let lines = text.lines().filter_map(|line| line.split_once('\t'));
             self.system = lines.map(|(name, value)| (name.into(), value.into())).collect();
+            for (name, value) in &power.temperatures {
+                let name = if name == PROCESSOR { name.clone() } else { format!("Sensor {name}") };
+                self.system.push((format!("Temperature, {name}"), format!("{} °C", value / 10)));
+            }
         }
     }
 
@@ -288,6 +298,10 @@ impl Tasks {
         let processors = match last.processors {
             1 => "1 processor".into(),
             count => format!("{count} processors"),
+        };
+        let processors = match self.temperature {
+            Some(degrees) => format!("{processors}, {degrees} °C"),
+            None => processors,
         };
         let busy = self.processor.last().map_or("–".into(), |value| percent(*value as u64));
         let used = percent(last.memory_used * 1000 / last.memory_total);
@@ -436,6 +450,7 @@ fn main() {
         processor: Vec::new(),
         memory: Vec::new(),
         system: Vec::new(),
+        temperature: None,
     };
     app.measure();
     if let Err(e) = luxe_window::run(app, "tasks", "Task Manager", (640, 540), (560, 420)) {

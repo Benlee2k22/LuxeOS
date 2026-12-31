@@ -18,6 +18,8 @@ bench = false
 [features]
 # Panics after start-up.
 panic-test = []
+# Hangs after start-up, with interrupts off.
+hang-test = []
 # Reads from address 0 after start-up.
 fault-test = []
 # Uses up the kernel stack after start-up.
@@ -25,6 +27,8 @@ overflow-test = []
 # Writes typed text and idle time to the serial port. Never use this for
 # anything but tests, because it records what is typed.
 input-test = []
+# Uses the old interrupt lines even where devices could send messages.
+lines-test = ["input-test"]
 
 [dependencies]
 luxe-abi.workspace = true
@@ -40,6 +44,7 @@ luxe-package.workspace = true
 luxe-pci.workspace = true
 luxe-scheduler.workspace = true
 luxe-terminal.workspace = true
+luxe-sound.workspace = true
 luxe-usb.workspace = true
 
 [lints]

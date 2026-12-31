@@ -10,7 +10,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use luxe_graphics::{Damage, Rect, Surface};
-use luxe_programs::settings::{self, BIN, DOCUMENTS, PICTURES, Settings, Shortcut, ago, file_icon};
+use luxe_programs::settings::{
+    self, BIN, DOCUMENTS, MUSIC, PICTURES, Settings, Shortcut, ago, file_icon,
+};
 use luxe_programs::toolkit::{Button as Drawn, Dialog, Kit, Popup, Reply, State};
 use luxe_programs::transfer::{Transfer, move_all};
 use luxe_programs::{child, size};
@@ -73,11 +75,12 @@ enum Answer {
 const STICK: &str = "/usb";
 
 /// The last one only shows while a USB stick is plugged in.
-const PLACES: [(&str, &str, &str); 7] = [
+const PLACES: [(&str, &str, &str); 8] = [
     ("This PC", "computer", "computer"),
     ("Files", "files", "/"),
     ("Documents", "files", DOCUMENTS),
     ("Pictures", "files", PICTURES),
+    ("Music", "files", MUSIC),
     ("System", "files", "/system"),
     ("Bin", "bin", BIN),
     ("USB stick", "usb", STICK),
@@ -225,7 +228,7 @@ impl App {
                 path => String::from(path),
             },
         };
-        if place == DOCUMENTS || place == PICTURES {
+        if [DOCUMENTS, PICTURES, MUSIC].contains(&place.as_str()) {
             // Without a working disk, listing it says what is wrong.
             let _ = settings::make_folder(&place);
         }

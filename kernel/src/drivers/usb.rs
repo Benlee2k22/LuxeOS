@@ -179,6 +179,7 @@ fn listen(inputs: &Inputs) {
     let mut devices: Vec<(Device, Vec<Input>)> = Vec::new();
     loop {
         controller.look();
+        super::lines::rearm(controller.interrupt);
         if controller.are_ports_changed() {
             sched::wake(&inputs.manager);
         }

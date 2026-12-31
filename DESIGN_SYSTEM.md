@@ -125,7 +125,8 @@ logo comes from the owner's artwork. Do not redraw it.
 ## Honesty
 
 Only show what works. No icons for programs that do not exist. The taskbar shows
-the real state of the network, and that there is no driver for sound yet.
+the real state of the network, the sound and the battery. Without a battery, there is no
+icon for one.
 
 Packages bring their own `icon.png`, made the same way from `icon.svg`. Programs without
 an icon show the box, `package`.

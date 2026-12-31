@@ -270,7 +270,7 @@ pub fn start(device: &PciDevice) -> Result<Arc<Controller>, Problem> {
     write_64(runtime + 0x30, table.address);
     // At most 4,000 interrupts per second, in steps of 250 ns.
     registers.write(runtime + 0x24, 1000u32);
-    let signal = Signal::connect(device);
+    let signal = Signal::connect_or_line(device);
     registers.write(runtime + 0x20, 0b11u32);
     let answers = alloc::vec![[None; 32]; MOST_SLOTS + 1].into_boxed_slice();
     let answers = answers.try_into().map_err(|_| "out of memory")?;
@@ -334,6 +334,8 @@ impl Controller {
             const BUSY: u64 = 1 << 3;
             let place = (state.events.address + state.index as u64 * 16) | BUSY;
             // More interrupts from here on.
+            const NOTICED: u32 = 1 << 3;
+            self.registers.write(self.running + STATUS, NOTICED);
             self.registers.write(self.runtime + 0x20, 0b11u32);
             self.registers.write(self.runtime + 0x38, place as u32);
             self.registers.write(self.runtime + 0x3c, (place >> 32) as u32);

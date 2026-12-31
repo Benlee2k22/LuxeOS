@@ -16,10 +16,13 @@ extern crate alloc;
 
 mod arguments;
 pub mod files;
+pub mod firmware;
 mod heap;
 pub mod messages;
 pub mod network;
+pub mod power;
 pub mod programs;
+pub mod sound;
 pub mod streams;
 pub mod system;
 

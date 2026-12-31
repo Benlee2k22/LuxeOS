@@ -10,6 +10,7 @@ use super::interrupts::{self, APIC_ERROR, SPURIOUS, TIMER};
 use super::percpu;
 use super::port::Port;
 use crate::memory;
+use crate::sync::SpinLock;
 
 const APIC_BASE: u32 = 0x1b;
 const X2APIC_FIRST: u32 = 0x800;
@@ -190,40 +191,92 @@ pub fn local_id() -> u32 {
     if uses_x2apic() { id } else { id >> 24 }
 }
 
+/// An I/O APIC, with its first input and how many it has.
+#[derive(Clone, Copy)]
+struct IoApic {
+    registers: IoRegisters,
+    first: u32,
+    inputs: u32,
+}
+
+static IO_APICS: SpinLock<[Option<IoApic>; luxe_acpi::MAX_IO_APICS]> =
+    SpinLock::new([None; luxe_acpi::MAX_IO_APICS]);
+
 /// Connects an old PC interrupt line to a vector on this processor.
 pub fn connect(model: &InterruptModel, line: usize, vector: u8) -> Option<()> {
     let Line { input, active_low, level_triggered } = *model.legacy.get(line)?;
-    for io_apic in model.io_apics.iter().flatten() {
-        let registers = IoRegisters { base: memory::map_device(io_apic.address, 32)? };
-        let inputs = (registers.read(1) >> 16 & 0xff) + 1;
-        let Some(input) = input.checked_sub(io_apic.first_input).filter(|&i| i < inputs) else {
-            continue;
-        };
-        let entry =
-            u32::from(vector) | u32::from(active_low) << 13 | u32::from(level_triggered) << 15;
-        // The target goes in first. The second write also removes the mask.
-        registers.write(0x10 + input * 2 + 1, local_id() << 24);
-        registers.write(0x10 + input * 2, entry);
-        return Some(());
-    }
-    None
+    let entry = u32::from(vector) | u32::from(active_low) << 13 | u32::from(level_triggered) << 15;
+    write_entry(input, entry, true)
 }
 
-/// Masks every input of every I/O APIC. Returns the number of inputs.
+/// Lets a wire that devices share send interrupts with a vector.
+///
+/// A muted wire keeps its vector. The controller compares it with the end of the
+/// last interrupt, and would never let the wire speak again otherwise.
+pub fn set_wire(input: u32, vector: u8, active_low: bool, is_muted: bool) {
+    const LEVEL: u32 = 1 << 15;
+    let entry = u32::from(vector) | u32::from(active_low) << 13 | LEVEL;
+    let _ = write_entry(input, if is_muted { entry | MASKED } else { entry }, !is_muted);
+}
+
+/// Turns an input off for good.
+pub fn mask_input(input: u32) {
+    let _ = write_entry(input, MASKED, false);
+}
+
+/// Makes an input send signals that processors cannot turn off (NMI).
+pub fn send_unstoppable(input: u32) -> Option<()> {
+    write_entry(input, 0b100 << 8, true)
+}
+
+pub fn has_input(input: u32) -> bool {
+    find_input(input).is_some()
+}
+
+/// The controller of an input, and its number there.
+fn find_input(input: u32) -> Option<(IoApic, u32)> {
+    IO_APICS.lock().iter().flatten().find_map(|io_apic| {
+        let own = input.checked_sub(io_apic.first).filter(|&own| own < io_apic.inputs)?;
+        Some((*io_apic, own))
+    })
+}
+
+fn write_entry(input: u32, entry: u32, with_target: bool) -> Option<()> {
+    let (io_apic, own) = find_input(input)?;
+    // Both parts of an access belong together.
+    let guard = IO_APICS.lock();
+    if with_target {
+        // The target goes in first. The second write also removes the mask.
+        io_apic.registers.write(0x10 + own * 2 + 1, first_id() << 24);
+    }
+    io_apic.registers.write(0x10 + own * 2, entry);
+    drop(guard);
+    Some(())
+}
+
+/// The processor that started first gets all interrupts of devices.
+fn first_id() -> u32 {
+    percpu::all().next().map_or_else(local_id, |cpu| cpu.apic_id)
+}
+
+/// Finds all I/O APICs and masks their inputs. Returns the number of inputs.
 pub fn mask_all(model: &InterruptModel) -> Option<u32> {
     let mut total = 0;
-    for io_apic in model.io_apics.iter().flatten() {
+    for (index, io_apic) in model.io_apics.iter().flatten().enumerate() {
         let registers = IoRegisters { base: memory::map_device(io_apic.address, 32)? };
         let inputs = (registers.read(1) >> 16 & 0xff) + 1;
         for input in 0..inputs {
             registers.write(0x10 + input * 2, MASKED);
         }
         total += inputs;
+        IO_APICS.lock()[index] = Some(IoApic { registers, first: io_apic.first_input, inputs });
     }
     Some(total)
 }
 
-/// An I/O APIC shows one register at a time through a window.
+/// An I/O APIC shows one register at a time through a window. After start-up,
+/// only the holder of the lock on `IO_APICS` may use it.
+#[derive(Clone, Copy)]
 struct IoRegisters {
     base: u64,
 }
@@ -231,7 +284,6 @@ struct IoRegisters {
 impl IoRegisters {
     fn select(&self, register: u32) -> *mut u32 {
         // SAFETY: `base` comes from `map_device` with room for both registers.
-        // Only start-up code on the first processor uses them.
         unsafe { (self.base as *mut u32).write_volatile(register) };
         (self.base + 0x10) as *mut u32
     }

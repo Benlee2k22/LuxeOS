@@ -9,7 +9,7 @@ use core::sync::atomic::{Ordering, fence};
 use luxe_abi::LONGEST_FRAME;
 use luxe_pci::Device;
 
-use super::{Buffer, FoundCard, NetworkCard, PciPorts, Problem, Registers, wait_until};
+use super::{Buffer, FoundCard, NetworkCard, PciPorts, Problem, Registers, Signal, wait_until};
 use crate::sched;
 
 /// 82540EM, 82543GC, 82545EM and 82574L.
@@ -37,6 +37,10 @@ const ADDRESS_HIGH: u64 = 0x5404;
 const IN_USE: u32 = 1 << 31;
 const RESET: u32 = 1 << 26;
 const LINK_UP: u32 = 1 << 6;
+const INTERRUPT_REASONS: u64 = 0xc0;
+const INTERRUPTS_ON: u64 = 0xd0;
+/// New frames, lost ones and the cable.
+const WANTED: u32 = 1 << 2 | 1 << 4 | 1 << 6 | 1 << 7;
 /// The card finds out the speed by itself.
 const FIND_SPEED: u32 = 1 << 5;
 const CONNECTED: u32 = 1 << 1;
@@ -137,7 +141,8 @@ pub fn start(device: &Device) -> Result<FoundCard, Problem> {
     // Sending: on, short frames are filled up, usual times for collisions.
     registers.write(SEND_GAPS, 10u32 | 8 << 10 | 6 << 20);
     registers.write(SEND_CONTROL, 1u32 << 1 | 1 << 3 | 15 << 4 | 64 << 12);
-    Ok(FoundCard { kind: "Intel", card: Box::new(card), interrupt: None })
+    let signal = Signal::connect_line(device);
+    Ok(FoundCard { kind: "Intel", card: Box::new(card), interrupt: signal.0 })
 }
 
 impl IntelCard {
@@ -148,6 +153,12 @@ impl IntelCard {
 }
 
 impl NetworkCard for IntelCard {
+    fn calm(&mut self, more: bool) {
+        self.registers.write(if more { INTERRUPTS_ON } else { INTERRUPTS_OFF }, WANTED);
+        // Reading clears the reasons.
+        let _: u32 = self.registers.read(INTERRUPT_REASONS);
+    }
+
     fn address(&self) -> [u8; 6] {
         self.address
     }

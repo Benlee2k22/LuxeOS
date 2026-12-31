@@ -53,6 +53,13 @@ from small servers on this computer, plain and encrypted, refuse an unknown
 certificate, and stop the network service to see it come back. OpenSSL has to be
 installed for the encrypted part. `cargo xtask test network` runs only these.
 
+`cargo xtask test sound` plays tones, records what the virtual sound card plays, and
+measures height, length and loudness of the recording.
+
+`cargo xtask test power` gives the machine a battery (`architecture/firmware/tests/machine.asl`)
+and lets it sleep. After changing an `.asl` file, run `iasl -p NAME NAME.asl` there (package
+`acpica-tools`).
+
 `cargo xtask test usb` starts from a USB stick on a machine without PS/2, moves the
 keyboard to another port, and plugs in a stick of another computer, which must not change.
 

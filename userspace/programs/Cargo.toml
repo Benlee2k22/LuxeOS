@@ -10,9 +10,12 @@ publish.workspace = true
 
 [dependencies]
 luxe-desktop-protocol.workspace = true
+luxe-firmware.workspace = true
 luxe-graphics.workspace = true
 luxe-sdk.workspace = true
 luxe-shell.workspace = true
+luxe-music.workspace = true
+luxe-sound.workspace = true
 luxe-calculator.workspace = true
 luxe-network.workspace = true
 luxe-network-protocol.workspace = true

@@ -4,9 +4,15 @@
 //! of its own. The thread that waits for an answer sleeps until the device sends
 //! an interrupt. If interrupts do not arrive, it still looks every millisecond.
 
+mod ac97;
 mod ahci;
+pub mod graphics;
+mod hda;
+mod intel_gigabit;
 mod intel_network;
+pub mod lines;
 mod nvme;
+mod realtek;
 pub mod usb;
 mod virtio;
 mod virtio_disk;
@@ -111,6 +117,9 @@ pub trait NetworkCard: Send {
     fn receive(&mut self, into: &mut [u8; LONGEST_FRAME]) -> Option<usize>;
     /// Returns whether there was room for the frame.
     fn send(&mut self, frame: &[u8]) -> bool;
+    /// Tells a card on an old wire that its interrupt was noticed, and whether it
+    /// should send more. While it is busy, looking often costs less.
+    fn calm(&mut self, _more: bool) {}
 }
 
 pub struct FoundCard {
@@ -126,6 +135,43 @@ pub fn find_network_card(devices: &[Device]) -> Option<FoundCard> {
         let found = match (device.vendor, device.id) {
             (0x1af4, 0x1000 | 0x1041) => virtio_network::start(device),
             (0x8086, id) if intel_network::CARDS.contains(&id) => intel_network::start(device),
+            (0x8086, id) if intel_gigabit::CARDS.contains(&id) => intel_gigabit::start(device),
+            (0x10ec, id) if id == realtek::OLD || realtek::NEW.contains(&id) => {
+                realtek::start(device)
+            }
+            _ => continue,
+        };
+        match found {
+            Ok(card) => return Some(card),
+            Err(problem) => kwarn!("{} at {}: {problem}", device.kind(), device.address),
+        }
+    }
+    None
+}
+
+/// Bytes in the ring that sound cards play: 48 kHz, 16 bits, two channels.
+pub const SOUND_RING: usize = 64 * 1024;
+
+/// A sound card that plays its ring in circles.
+pub trait SoundCard: Send {
+    fn ring(&self) -> &Buffer;
+    fn play(&mut self);
+    fn stop(&mut self);
+    /// The byte in the ring that plays now.
+    fn position(&mut self) -> usize;
+}
+
+pub struct FoundSound {
+    pub kind: &'static str,
+    pub card: Box<dyn SoundCard>,
+}
+
+/// Starts the driver of the first sound card that works.
+pub fn find_sound_card(devices: &[Device]) -> Option<FoundSound> {
+    for device in devices {
+        let found = match (device.class, device.subclass) {
+            (0x04, 0x01) if device.vendor == 0x8086 => ac97::start(device),
+            (0x04, 0x03) => hda::start(device),
             _ => continue,
         };
         match found {
@@ -179,7 +225,7 @@ impl Registers {
 
 /// Memory that a device can use as well. It is never freed, because a device
 /// could still write to it after an error.
-struct Buffer {
+pub struct Buffer {
     /// Physical address.
     address: u64,
     size: usize,
@@ -202,12 +248,12 @@ impl Buffer {
         unsafe { self.pointer::<T>(offset).read_volatile() }
     }
 
-    fn write<T: Copy>(&self, offset: usize, value: T) {
+    pub fn write<T: Copy>(&self, offset: usize, value: T) {
         // SAFETY: as in `read`.
         unsafe { self.pointer::<T>(offset).write_volatile(value) };
     }
 
-    fn copy_from(&self, bytes: &[u8]) {
+    pub fn copy_from(&self, bytes: &[u8]) {
         self.copy_part_from(0, bytes);
     }
 
@@ -295,19 +341,53 @@ impl Signal {
         Self(device.enable_msi(&mut PciPorts, address, vector).then_some(index))
     }
 
+    /// The same for devices that can also use the old wires.
+    fn connect_or_line(device: &Device) -> Self {
+        let signal = if cfg!(feature = "lines-test") { Self(None) } else { Self::connect(device) };
+        match signal {
+            Self(None) => Self::connect_line(device),
+            signal => signal,
+        }
+    }
+
+    fn connect_line(device: &Device) -> Self {
+        match lines::add(device) {
+            Ok(index) => Self(Some(index)),
+            Err(problem) => {
+                kinfo!("{} at {} has to be asked: {problem}", device.kind(), device.address);
+                Self(None)
+            }
+        }
+    }
+
+    /// Expects an interrupt from now on. Devices on shared lines need this before
+    /// they start to work, because others would open the line again and again
+    /// otherwise.
+    fn begin(&self) {
+        if let Some(index) = self.0 {
+            *WAITING[index].lock() = Some(sched::current());
+        }
+    }
+
+    fn end(&self) {
+        if let Some(index) = self.0 {
+            *WAITING[index].lock() = None;
+        }
+        lines::rearm(self.0);
+    }
+
     /// Sleeps until `done` returns something, for five seconds at most.
     fn wait<T>(&self, mut done: impl FnMut() -> Option<T>) -> Option<T> {
         // Fast devices answer before it is worth going to sleep.
         let soon = timer::now() + 20;
         while timer::now() < soon {
             if let Some(result) = done() {
+                self.end();
                 return Some(result);
             }
             core::hint::spin_loop();
         }
-        if let Some(index) = self.0 {
-            *WAITING[index].lock() = Some(sched::current());
-        }
+        self.begin();
         let start = timer::now();
         let limit = start + 5_000_000;
         let result = loop {
@@ -317,14 +397,15 @@ impl Signal {
             if timer::now() > limit {
                 break None;
             }
-            // VirtualBox has no interrupts for this, so look often at first.
+            // Without interrupts, look often at first.
             let now = timer::now();
-            let is_new = self.0.is_none() && now < start + 10_000;
+            let is_silent = self.0.is_none_or(lines::is_doubtful);
+            let is_new = is_silent && now < start + 10_000;
+            // `done` has calmed the device.
+            lines::rearm(self.0);
             sched::wait(Some(now + if is_new { 60 } else { 1_000 }));
         };
-        if let Some(index) = self.0 {
-            *WAITING[index].lock() = None;
-        }
+        self.end();
         result
     }
 }
