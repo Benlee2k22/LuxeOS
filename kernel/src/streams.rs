@@ -104,6 +104,16 @@ impl PipeReader {
         self.0.changed.wake_all();
         Ok(read)
     }
+
+    /// Whether `read` returns without waiting.
+    pub fn is_ready(&self) -> bool {
+        let state = self.0.state.lock();
+        !state.bytes.is_empty() || !state.writer
+    }
+
+    pub fn changed(&self) -> &WaitList {
+        &self.0.changed
+    }
 }
 
 impl PipeWriter {

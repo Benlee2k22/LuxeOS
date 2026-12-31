@@ -90,6 +90,33 @@ impl Terminal {
         self.height
     }
 
+    /// Shows more or fewer rows. The last ones stay in view.
+    pub fn set_height(&mut self, height: usize) {
+        let height = height.max(1);
+        while self.height > height {
+            // Give up empty rows at the end first.
+            if self.row + 1 < self.height {
+                self.lines.pop_back();
+            } else {
+                self.row -= 1;
+            }
+            self.height -= 1;
+        }
+        while self.height < height {
+            // Older lines come back into view.
+            if self.lines.len() > self.height {
+                self.row += 1;
+            } else {
+                self.lines.push_back(Vec::new());
+            }
+            self.height += 1;
+        }
+        while self.lines.len() > self.height + self.history {
+            self.lines.pop_front();
+        }
+        self.scrolled = 0;
+    }
+
     /// The cells of a visible row. Cells after the end are empty.
     pub fn visible(&self, row: usize) -> &[Cell] {
         let first = self.lines.len() - self.height - self.scrolled;
@@ -282,6 +309,20 @@ mod tests {
         assert_eq!(screen(&t), ["2", "3"]);
         t.write(b"\n5\n6");
         assert_eq!(screen(&t), ["2", "3"]);
+    }
+
+    #[test]
+    fn the_height_can_change() {
+        let mut t = Terminal::new(5, 3, 10);
+        t.write(b"1\n2\n3\n4\n5");
+        t.set_height(2);
+        assert_eq!((screen(&t), t.cursor()), (vec!["4".into(), "5".into()], Some((1, 1))));
+        t.set_height(4);
+        assert_eq!((screen(&t).join(""), t.cursor()), ("2345".into(), Some((1, 3))));
+        t.write(b"\x1b[H\x1b[2J\x1b[3Jab");
+        t.set_height(6);
+        t.set_height(2);
+        assert_eq!((screen(&t), t.cursor()), (vec!["ab".into(), "".into()], Some((2, 0))));
     }
 
     #[test]

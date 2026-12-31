@@ -7,11 +7,27 @@ use luxe_graphics::{Color, Damage, Rect, Surface, Typeface};
 pub struct Fonts {
     pub regular: Typeface,
     pub medium: Typeface,
+    pub semibold: Typeface,
+    /// For very large text.
+    pub light: Typeface,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Weight {
+    Regular,
+    Medium,
+    Semibold,
+    Light,
 }
 
 impl Fonts {
-    pub fn face(&mut self, medium: bool) -> &mut Typeface {
-        if medium { &mut self.medium } else { &mut self.regular }
+    pub fn face(&mut self, weight: Weight) -> &mut Typeface {
+        match weight {
+            Weight::Regular => &mut self.regular,
+            Weight::Medium => &mut self.medium,
+            Weight::Semibold => &mut self.semibold,
+            Weight::Light => &mut self.light,
+        }
     }
 }
 
@@ -34,7 +50,7 @@ pub enum Shape {
         area: Rect,
         baseline: i32,
         size: u16,
-        medium: bool,
+        weight: Weight,
         color: Color,
         text: String,
     },
@@ -65,8 +81,8 @@ impl Shape {
             Self::Outline { area, radius, width, color } => {
                 surface.outline(*area, *radius, *width, *color);
             }
-            Self::Text { area, baseline, size, medium, color, text } => {
-                let face = fonts.face(*medium);
+            Self::Text { area, baseline, size, weight, color, text } => {
+                let face = fonts.face(*weight);
                 let place = (area.x, *baseline);
                 if face.measure(text, *size) <= area.width {
                     surface.write((face, *size), place, *color, text);

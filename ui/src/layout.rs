@@ -4,12 +4,13 @@ use alloc::vec::Vec;
 
 use luxe_graphics::Rect;
 
+use crate::design::size;
 use crate::element::{Element, TextStyle};
-use crate::scene::Fonts;
+use crate::scene::{Fonts, Weight};
 
 /// Height of controls and other sizes, before scaling.
-pub const CONTROL: i32 = 32;
-pub const TOGGLE: (i32, i32) = (34, 20);
+pub const CONTROL: i32 = 34;
+pub const TOGGLE: (i32, i32) = (38, 22);
 const CARD_PADDING: i32 = 16;
 
 pub struct Placed<'a, M> {
@@ -24,19 +25,19 @@ pub struct Layout<'a, 'f, M> {
 }
 
 /// Size and weight of a text, before scaling.
-pub fn font_of(style: TextStyle) -> (u16, bool) {
+pub fn font_of(style: TextStyle) -> (u16, Weight) {
     match style {
-        TextStyle::Title => (22, true),
-        TextStyle::Heading => (14, true),
-        TextStyle::Body | TextStyle::Quiet => (14, false),
+        TextStyle::Title => (size::TITLE, Weight::Semibold),
+        TextStyle::Heading => (size::HEADING, Weight::Semibold),
+        TextStyle::Body | TextStyle::Quiet => (size::BODY, Weight::Regular),
     }
 }
 
 pub const LABEL_SIZE: u16 = 14;
 
 impl<'a, M> Layout<'a, '_, M> {
-    fn text_width(&mut self, text: &str, size: u16, medium: bool) -> i32 {
-        self.fonts.face(medium).measure(text, size * self.scale as u16)
+    fn text_width(&mut self, text: &str, size: u16, weight: Weight) -> i32 {
+        self.fonts.face(weight).measure(text, size * self.scale as u16)
     }
 
     /// The size that an element wants to have.
@@ -44,20 +45,21 @@ impl<'a, M> Layout<'a, '_, M> {
         let s = self.scale;
         match element {
             Element::Text { text, style } => {
-                let (size, medium) = font_of(*style);
+                let (size, weight) = font_of(*style);
                 let height = i32::from(size) * 10 / 7 * s;
-                (self.text_width(text, size, medium), height)
+                (self.text_width(text, size, weight), height)
             }
             Element::Button { label, .. } => {
-                (self.text_width(label, LABEL_SIZE, true) + 28 * s, CONTROL * s)
+                (self.text_width(label, LABEL_SIZE, Weight::Medium) + 32 * s, CONTROL * s)
             }
             Element::Toggle { label, .. } => {
                 let gap = if label.is_empty() { 0 } else { 10 * s };
-                let label = self.text_width(label, LABEL_SIZE, false);
+                let label = self.text_width(label, LABEL_SIZE, Weight::Regular);
                 (TOGGLE.0 * s + gap + label, TOGGLE.1.max(20) * s)
             }
             Element::Choice { options, .. } => {
-                let widest = options.iter().map(|o| self.text_width(o, LABEL_SIZE, true)).max();
+                let widest =
+                    options.iter().map(|o| self.text_width(o, LABEL_SIZE, Weight::Medium)).max();
                 let one = widest.unwrap_or(0) + 28 * s;
                 (one * options.len() as i32, CONTROL * s)
             }

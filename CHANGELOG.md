@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.7 (31 December 2026)
+
+- Luxe Glass: transparent, blurred surfaces with light on their edges
+- Desktop with wallpaper, icons that can be moved, and a large clock
+- Floating taskbar with programs, open windows, tooltips, clock and status
+- Start menu with search, all programs, recent files, lock and power
+- Status panel with messages, for example when a program has crashed
+- Programs: Files, Terminal and Settings
+- Windows and menus appear and disappear smoothly
+- Three levels of visual quality
+- New typeface Inter, with kerning
+- The desktop opens when the computer starts
+- Programs may use 256 MB of memory instead of 64 MB, and can wait for pipes and
+  other programs together with everything else
+- Fixed: memory of a program could stay in use for good if it ended very quickly
+- Fixed: the title bar of a window could leave the screen while resizing
+
 ## 0.0.6 (31 December 2026)
 
 - Mouse support, also for the wheel in the terminal

@@ -15,6 +15,7 @@ luxe-fat32.workspace = true
 png = "0.18"
 
 [dev-dependencies]
+luxe-graphics.workspace = true
 luxe-shell.workspace = true
 
 [lints]

@@ -1,77 +1,78 @@
+//! Small menus that open at the mouse.
+
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use luxe_graphics::{Color, Rect, Shadow, Surface, palette};
-use luxe_ui::Fonts;
+use luxe_graphics::{Rect, Shadow, Surface, palette};
+use luxe_ui::design::{self, SELECTED, radius};
+use luxe_ui::{Fonts, Weight};
 use luxe_window_manager::WindowId;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use crate::look::{Glazing, Units, Wallpaper};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
-    /// Starts a program.
-    Start(&'static str),
+    /// Opens a program with arguments.
+    Start(String, String),
+    /// Opens what a shortcut on the desktop stands for.
+    OpenShortcut(usize),
+    RemoveShortcut(usize),
+    /// Puts the usual shortcuts back in their places.
+    ArrangeShortcuts,
+    EmptyBin,
     Show(WindowId),
+    Close(WindowId),
+    Lock,
+    /// Goes back to the terminal without a desktop.
     Leave,
+    Restart,
+    ShutDown,
 }
 
-/// The menu of the desktop.
 pub struct Menu {
     pub area: Rect,
     /// `None` is a line between groups.
     items: Vec<Option<(String, Choice)>>,
     pub chosen: Option<usize>,
-    scale: i32,
+    units: Units,
 }
 
-const WIDTH: i32 = 220;
-const ITEM: i32 = 32;
-const GAP: i32 = 9;
-const PADDING: i32 = 6;
+const WIDTH: i32 = 236;
+const ITEM: i32 = 38;
+const GAP: i32 = 11;
+const PADDING: i32 = 8;
 
 impl Menu {
+    /// Opens as near to a point as the screen allows.
     pub fn new(
-        windows: Vec<(String, WindowId)>,
+        items: Vec<Option<(String, Choice)>>,
         (x, y): (i32, i32),
         screen: Rect,
-        scale: i32,
+        units: Units,
     ) -> Self {
-        let mut items = Vec::from([
-            Some(("Open Controls".into(), Choice::Start("gallery"))),
-            Some(("Open Sketch".into(), Choice::Start("sketch"))),
-            None,
-        ]);
-        if !windows.is_empty() {
-            items.extend(
-                windows
-                    .into_iter()
-                    .map(|(title, id)| Some((alloc::format!("Go to {title}"), Choice::Show(id)))),
-            );
-            items.push(None);
-        }
-        items.push(Some(("Back to the terminal".into(), Choice::Leave)));
-        let height: i32 = items.iter().map(|item| if item.is_some() { ITEM } else { GAP }).sum();
-        let (width, height) = (WIDTH * scale, (height + 2 * PADDING) * scale);
+        let height: i32 =
+            items.iter().map(|item| units.px(if item.is_some() { ITEM } else { GAP })).sum::<i32>()
+                + 2 * units.px(PADDING);
+        let (width, edge) = (units.px(WIDTH).max(200 * units.scale), units.px(8));
+        // Upwards if there is not enough room below.
+        let y = if y + height > screen.bottom() - edge { y - height } else { y };
         let area = Rect::new(
-            x.min(screen.right() - width - 8 * scale),
-            y.min(screen.bottom() - height - 8 * scale).max(screen.y),
+            x.min(screen.right() - width - edge).max(screen.x + edge),
+            y.min(screen.bottom() - height - edge).max(screen.y + edge),
             width,
             height,
         );
-        Self { area, items, chosen: None, scale }
+        Self { area, items, chosen: None, units }
     }
 
     fn places(&self) -> impl Iterator<Item = (usize, Rect)> + '_ {
-        let s = self.scale;
-        let mut y = self.area.y + PADDING * s;
+        let padding = self.units.px(PADDING);
+        let mut y = self.area.y + padding;
         self.items.iter().enumerate().map(move |(index, item)| {
-            let height = if item.is_some() { ITEM * s } else { GAP * s };
+            let height = self.units.px(if item.is_some() { ITEM } else { GAP });
             y += height;
-            let place = Rect::new(
-                self.area.x + PADDING * s,
-                y - height,
-                self.area.width - 2 * PADDING * s,
-                height,
-            );
-            (index, place)
+            let width = self.area.width - 2 * padding;
+            (index, Rect::new(self.area.x + padding, y - height, width, height))
         })
     }
 
@@ -98,33 +99,34 @@ impl Menu {
     }
 
     pub fn choice(&self) -> Option<Choice> {
-        self.items.get(self.chosen?)?.as_ref().map(|(_, choice)| *choice)
+        self.items.get(self.chosen?)?.as_ref().map(|(_, choice)| choice.clone())
     }
 
-    pub fn draw(&self, surface: &mut Surface, fonts: &mut Fonts, shadow: &Shadow) {
-        let s = self.scale;
-        let radius = 8 * s;
-        shadow.draw(surface, self.area.moved(0, 4 * s), self.area.inset(radius));
-        surface.rounded(self.area, radius, palette::GRAPHITE);
-        surface.outline(self.area, radius, s, Color(0x34_34_38));
-        let size = 14 * s as u16;
+    pub fn draw(
+        &self,
+        surface: &mut Surface,
+        fonts: &mut Fonts,
+        shadow: &Shadow,
+        (glazing, wallpaper): (&Glazing, &Wallpaper),
+    ) {
+        let (u, s) = (self.units, self.units.scale);
+        let corner = u.px(radius::MENU);
+        shadow.draw(surface, self.area.moved(0, u.px(6)), self.area.inset(corner));
+        let glass = design::menu(corner, s);
+        glass.draw(surface, self.area, glazing.behind(self.area, wallpaper));
         for (index, place) in self.places() {
-            match &self.items[index] {
-                Some((name, _)) => {
-                    if self.chosen == Some(index) {
-                        surface.rounded(place, 5 * s, palette::SURFACE_GREY);
-                    }
-                    let room = place.width - 20 * s;
-                    let end = fonts.regular.fit(name, size, room);
-                    let at = (place.x + 10 * s, place.y + 21 * s);
-                    let color = palette::PLATINUM_WHITE;
-                    surface.write((&mut fonts.regular, size), at, color, &name[..end]);
-                }
-                None => {
-                    let line = Rect::new(place.x, place.y + 4 * s, place.width, s);
-                    surface.fill(line, palette::SURFACE_GREY);
-                }
+            let Some((name, _)) = &self.items[index] else {
+                let line =
+                    Rect::new(place.x + s, place.y + place.height / 2, place.width - 2 * s, s);
+                surface.tint(line, palette::PLATINUM_WHITE, 36);
+                continue;
+            };
+            if self.chosen == Some(index) {
+                design::highlight(surface, place, u.px(10), SELECTED);
             }
+            let text = Rect::new(place.x + u.px(14), place.y, place.width - u.px(28), place.height);
+            let font = (Weight::Regular, u.text(15));
+            design::label(surface, fonts, text, font, palette::PLATINUM_WHITE, name);
         }
     }
 }

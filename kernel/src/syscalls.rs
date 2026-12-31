@@ -423,6 +423,8 @@ fn wait_any(process: &Process, address: u64, count: u64, until: u64) -> Result<u
             Item::Channel(channel) => Ok(channel.changed()),
             Item::Listener(listener) => Ok(listener.changed()),
             Item::Screen(owner) => Ok(owner.changed()),
+            Item::Reader(reader) => Ok(reader.changed()),
+            Item::Process(program) => Ok(program.watchers()),
             _ => Err(Error::WrongKind),
         })
         .collect::<Result<_, _>>()?;
@@ -431,6 +433,8 @@ fn wait_any(process: &Process, address: u64, count: u64, until: u64) -> Result<u
             Item::Channel(channel) => channel.is_ready(),
             Item::Listener(listener) => listener.is_ready(),
             Item::Screen(owner) => owner.is_ready(),
+            Item::Reader(reader) => reader.is_ready(),
+            Item::Process(program) => program.is_over(),
             _ => false,
         })
     };

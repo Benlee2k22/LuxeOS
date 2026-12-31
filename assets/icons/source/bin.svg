@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<defs>
+<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e8e6ff" stop-opacity="0.42"/><stop offset="0.5" stop-color="#a9a4d8" stop-opacity="0.2"/><stop offset="1" stop-color="#d9d4ff" stop-opacity="0.45"/></linearGradient><linearGradient id="side" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="0.14" stop-color="#ffffff" stop-opacity="0.05"/><stop offset="0.86" stop-color="#ffffff" stop-opacity="0.05"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.5"/></linearGradient><linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/><stop offset="1" stop-color="#b9b4e6" stop-opacity="0.8"/></linearGradient><filter id="sh" x="-30%" y="-30%" width="160%" height="170%"><feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000" flood-opacity="0.4"/></filter>
+</defs>
+<g filter="url(#sh)"><path d="M24 40h208l-24 180a24 24 0 0 1-24 21H72a24 24 0 0 1-24-21z" fill="url(#gl)"/></g>
+<path d="M24 40h208l-24 180a24 24 0 0 1-24 21H72a24 24 0 0 1-24-21z" fill="url(#side)" stroke="#e9e6ff" stroke-opacity=".75" stroke-width="4"/>
+<path d="M52 222c40 12 112 12 152 0" stroke="#fff" stroke-opacity=".55" stroke-width="4" fill="none"/>
+<path d="M58 60l16 150" stroke="#fff" stroke-opacity=".35" stroke-width="8" stroke-linecap="round"/>
+<rect x="16" y="22" width="224" height="24" rx="12" fill="url(#gl)" stroke="url(#rim)" stroke-width="4"/>
+<g fill="#fff" stroke="#fff" stroke-width="5" stroke-linejoin="round"><path d="M-17 -34 L-2 -58 Q4 -66 10 -58 L27 -30 L38 -36 L30 -4 L0 -14 L11 -20 L3 -33 L-3 -24 Z" transform="translate(128 146) rotate(0) scale(.78)"/><path d="M-17 -34 L-2 -58 Q4 -66 10 -58 L27 -30 L38 -36 L30 -4 L0 -14 L11 -20 L3 -33 L-3 -24 Z" transform="translate(128 146) rotate(120) scale(.78)"/><path d="M-17 -34 L-2 -58 Q4 -66 10 -58 L27 -30 L38 -36 L30 -4 L0 -14 L11 -20 L3 -33 L-3 -24 Z" transform="translate(128 146) rotate(240) scale(.78)"/></g>
+</svg>

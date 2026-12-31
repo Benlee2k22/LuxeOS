@@ -12,7 +12,6 @@
 | 6 | Programs cannot use AVX instructions. The kernel only saves the older SSE registers. | Phase 13 |
 | 7 | Secure Boot must be off, because the bootloader is not signed. | Phase 12 |
 | 8 | No protection yet against processor flaws such as Meltdown and Spectre. Do not run programs you do not trust. | Phase 14, security review |
-| 9 | Text has no kerning. | Phase 14 |
 | 10 | Blocks above one page can use 1 GB of kernel addresses at most. | Phase 14, if it ever matters |
 | 11 | All cores share one queue of threads and one lock. That is fine for some 16 cores, but not for very many. | Phase 14 |
 | 12 | Freeing kernel stacks and program memory interrupts all cores. With more virtual cores than real ones, this gets slow. | Phase 14 |
@@ -27,6 +26,12 @@
 | 21 | The driver for VirtualBox's own mouse has never run, because QEMU has no such device. If the device is missing or refuses, the PS/2 mouse is used, and VirtualBox captures the mouse after a click. | The owner's next test |
 | 22 | Pictures are not in step with the screen's refresh, so fast movements can tear. UEFI screens offer no signal for it. | Phase 11, graphics drivers |
 | 23 | Everything is drawn by the processor. There is no graphics acceleration. | Phase 11 |
+| 27 | The wallpaper comes from the owner's reference picture (1672 × 941), with everything on it removed. It is a little soft on large screens. The original artwork would be better. | When the owner has it |
+| 28 | The lock screen has no password, because there are no accounts. | Phase 10 |
+| 29 | Files cannot copy, rename or restore from the bin. The terminal can. | Phase 8 |
+| 30 | Lines in the terminal window are always 88 characters long. | Phase 8 |
+| 31 | The logo key belongs to the host in most virtual machines. F10 and Ctrl+Escape open the Start menu as well. | None needed |
+| 32 | 3840 × 2160 is not tested, because the test machine offers no such mode. | When a machine does |
 | 24 | A desktop fits one screen, and its size cannot change while Luxe OS runs. | Phase 11 |
 | 25 | Text fields have no selection and no clipboard. | Phase 8 |
 | 26 | Any program can offer the service "desktop" while no desktop is running. | Phase 10, permissions |
@@ -35,6 +40,8 @@
 
 | Problem | Cause | Fix |
 |---|---|---|
+| Memory of a program stayed in use for good, very rarely (found when a test machine stood still for a moment) | A thread could end before it was added to the list of its program. The list then kept both alive | The list does not own threads any more. 50 of 50 starts with forced pauses are clean, before it was about 3 in 4 |
+| The title bar of a window could end up below the screen (found by a unit test) | Changing the size at the top had no limit downwards | It has one now |
 | A program could still draw after giving the screen back (found by review) | The memory of the screen stayed mapped until the program ended | It is taken away together with the right to use it, and a boot test tries it |
 | Dragging a window out of the screen ended the desktop | Shapes completely outside of a picture gave an impossible range | They count as empty, and a unit test repeats it |
 | Writing 300 KB took 34 ms in QEMU | The table of used space was written four times per 4 KB | The table is changed in memory and written once per sector: 3 to 7 ms |

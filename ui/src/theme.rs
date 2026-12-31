@@ -4,7 +4,9 @@ use luxe_graphics::{Color, palette};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Theme {
     pub background: Color,
-    /// Controls and cards.
+    /// Areas that stand out from the background.
+    pub card: Color,
+    /// Controls.
     pub surface: Color,
     /// Controls under the mouse.
     pub raised: Color,
@@ -20,10 +22,11 @@ pub struct Theme {
 
 impl Theme {
     pub const DARK: Self = Self {
-        background: palette::GRAPHITE,
-        surface: palette::SURFACE_GREY,
-        raised: Color(0x34_34_38),
-        line: Color(0x34_34_38),
+        background: palette::MIDNIGHT_BLACK,
+        card: palette::GRAPHITE,
+        surface: Color(0x2a_2a_33),
+        raised: Color(0x38_38_43),
+        line: Color(0x2c_2c_34),
         accent: palette::ELECTRIC_PURPLE,
         accent_soft: palette::SOFT_PURPLE,
         text: palette::PLATINUM_WHITE,

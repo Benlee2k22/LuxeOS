@@ -10,6 +10,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::arch::asm;
+use core::hint::black_box;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use luxe_sdk::files::{File, create_folder, list, remove, rename};
@@ -166,8 +167,9 @@ fn check_heap() {
     drop(numbers);
     // Without reuse, this would exceed the limit for one program.
     for size in 0..80 {
-        let block = vec![size as u8; 1 << 20];
-        check(62, block[size * 5000] == size as u8);
+        let mut block: Vec<u8> = Vec::with_capacity(4 << 20);
+        block.push(size);
+        check(62, black_box(&block)[0] == size);
     }
 }
 

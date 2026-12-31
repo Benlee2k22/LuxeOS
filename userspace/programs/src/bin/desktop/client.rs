@@ -18,6 +18,10 @@ pub struct Client {
     pub channel: Channel,
     pub window: Option<WindowId>,
     pub title: String,
+    /// The name of the program, as it says itself.
+    pub app: String,
+    /// Something was drawn, so the window can appear.
+    pub is_drawn: bool,
     pub buffer: Option<Buffer>,
     pub cursor: Cursor,
     /// Size and activity that the program knows about.
@@ -34,6 +38,8 @@ impl Client {
             channel,
             window: None,
             title: String::new(),
+            app: String::new(),
+            is_drawn: false,
             buffer: None,
             cursor: Cursor::Arrow,
             told: None,

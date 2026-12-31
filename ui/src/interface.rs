@@ -4,9 +4,10 @@ use alloc::vec::Vec;
 use luxe_abi::{Key, Modifiers};
 use luxe_graphics::{Color, Rect};
 
+use crate::design::radius;
 use crate::element::Element;
 use crate::layout::{LABEL_SIZE, Layout, Placed, TOGGLE, font_of};
-use crate::scene::{Fonts, Scene, Shape};
+use crate::scene::{Fonts, Scene, Shape, Weight};
 use crate::{TextStyle, Theme};
 
 /// Something that happens in a window.
@@ -40,7 +41,7 @@ pub struct Interface {
     moved: i32,
 }
 
-const RADIUS: i32 = 6;
+const RADIUS: i32 = radius::CONTROL;
 const FIELD_PADDING: i32 = 10;
 
 fn place_everything<'a, M>(
@@ -291,22 +292,22 @@ impl Interface {
         // Text in the middle of a height.
         let baseline =
             |area: Rect, size: u16| area.y + (area.height + i32::from(size) * s * 7 / 10) / 2;
-        let label = |area: Rect, medium: bool, color: Color, text: &str| Shape::Text {
+        let label = |area: Rect, weight: Weight, color: Color, text: &str| Shape::Text {
             area,
             baseline: baseline(area, LABEL_SIZE),
             size: LABEL_SIZE * s as u16,
-            medium,
+            weight,
             color,
             text: text.into(),
         };
         match item.element {
             Element::Text { text, style } => {
-                let (size, medium) = font_of(*style);
+                let (size, weight) = font_of(*style);
                 shapes.push(Shape::Text {
                     area,
                     baseline: baseline(area, size),
                     size: size * s as u16,
-                    medium,
+                    weight,
                     color: if *style == TextStyle::Quiet { theme.quiet } else { theme.text },
                     text: text.clone(),
                 });
@@ -327,7 +328,7 @@ impl Interface {
                 };
                 let width = fonts.medium.measure(name, LABEL_SIZE * s as u16);
                 let x = area.x + (area.width - width) / 2;
-                shapes.push(label(Rect { x, width, ..area }, true, color, name));
+                shapes.push(label(Rect { x, width, ..area }, Weight::Medium, color, name));
             }
             Element::Toggle { label: name, on, .. } => {
                 let track = Rect::new(
@@ -342,14 +343,14 @@ impl Interface {
                     (false, false) => theme.surface,
                     (false, true) => theme.raised,
                 };
-                fill(track, RADIUS, color);
+                fill(track, TOGGLE.1 / 2, color);
                 let knob = TOGGLE.1 * s - 6 * s;
                 let x = if *on { track.right() - knob - 3 * s } else { track.x + 3 * s };
                 let color = if *on { theme.on_accent } else { theme.quiet };
-                fill(Rect::new(x, track.y + 3 * s, knob, knob), 4, color);
+                fill(Rect::new(x, track.y + 3 * s, knob, knob), 8, color);
                 let start = track.right() + 10 * s;
                 let rest = Rect { x: start, width: area.right() - start, ..area };
-                shapes.push(label(rest, false, theme.text, name));
+                shapes.push(label(rest, Weight::Regular, theme.text, name));
             }
             Element::Choice { options, chosen, .. } => {
                 fill(area, RADIUS, theme.surface);
@@ -361,14 +362,14 @@ impl Interface {
                         let inside = part.inset(3 * s);
                         shapes.push(Shape::Box {
                             area: inside,
-                            radius: 4 * s,
+                            radius: 6 * s,
                             color: theme.accent,
                         });
                     }
                     let width = fonts.medium.measure(name, LABEL_SIZE * s as u16);
                     let x = part.x + (part.width - width) / 2;
                     let color = if is_chosen { theme.on_accent } else { theme.quiet };
-                    shapes.push(label(Rect { x, width, ..part }, true, color, name));
+                    shapes.push(label(Rect { x, width, ..part }, Weight::Medium, color, name));
                 }
             }
             Element::Slider { value, max, .. } => {
@@ -382,7 +383,7 @@ impl Interface {
                 fill(Rect { width: at + knob / 2, ..track }, 2, theme.accent);
                 let color = if state.over || state.held { theme.accent_soft } else { theme.text };
                 let y = area.y + (area.height - knob) / 2;
-                fill(Rect::new(area.x + at, y, knob, knob), 4, color);
+                fill(Rect::new(area.x + at, y, knob, knob), 7, color);
             }
             Element::Progress { value, max } => {
                 let max = i64::from((*max).max(1));
@@ -437,8 +438,13 @@ impl Interface {
             }
             Element::Line => fill(area, 0, theme.line),
             Element::Card(_) => {
-                fill(area, 8, luxe_graphics::palette::MIDNIGHT_BLACK);
-                shapes.push(Shape::Outline { area, radius: 8 * s, width: s, color: theme.line });
+                fill(area, radius::CARD, theme.card);
+                shapes.push(Shape::Outline {
+                    area,
+                    radius: radius::CARD * s,
+                    width: s,
+                    color: theme.line,
+                });
             }
             Element::Row { .. } | Element::Column { .. } => {}
             Element::Space(_) | Element::Fill | Element::Wide(_) => {}
@@ -531,7 +537,12 @@ mod tests {
             let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/fonts/source/");
             Typeface::parse(std::fs::read(format!("{folder}{name}")).unwrap()).unwrap()
         };
-        Fonts { regular: load("Geist-Regular.ttf"), medium: load("Geist-Medium.ttf") }
+        Fonts {
+            regular: load("Inter-Regular.ttf"),
+            medium: load("Inter-Medium.ttf"),
+            semibold: load("Inter-SemiBold.ttf"),
+            light: load("InterDisplay-Light.ttf"),
+        }
     }
 
     fn setup() -> (Sample, Interface, Fonts) {

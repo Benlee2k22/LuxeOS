@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 
 use luxe_desktop_protocol::{Cursor, PointerAction, Request, SERVICE};
 use luxe_graphics::{Damage, Rect, Surface, Typeface};
-use luxe_sdk::messages::{Channel, SharedPixels, wait_any};
+use luxe_sdk::messages::{Channel, SharedPixels, Source, wait_any};
 use luxe_sdk::{Error, files, sleep, time};
 use luxe_ui::{App, Fonts, Input, Interface, Scene, Theme};
 
@@ -39,7 +39,7 @@ pub struct Window {
 
 impl Window {
     /// Opens a window. Sizes are for the contents, before scaling.
-    pub fn open(title: &str, size: (i32, i32), min: (i32, i32)) -> Result<Self, Error> {
+    pub fn open(app: &str, title: &str, size: (i32, i32), min: (i32, i32)) -> Result<Self, Error> {
         let mut window = Self {
             channel: Channel::connect(SERVICE)?,
             width: 0,
@@ -52,8 +52,9 @@ impl Window {
             cursor: Cursor::Arrow,
         };
         let ((width, height), (min_width, min_height)) = (size, min);
-        let title = title.into();
-        window.send(&Request::Create { width, height, min_width, min_height, title }, false)?;
+        let (app, title) = (app.into(), title.into());
+        window
+            .send(&Request::Create { width, height, min_width, min_height, app, title }, false)?;
         while window.width == 0 {
             window.next_event(None)?;
         }
@@ -107,6 +108,11 @@ impl Window {
                 None => {}
             }
         }
+    }
+
+    /// Sleeps until there is an event or `source` has something.
+    pub fn wait_with(&self, source: &dyn Source) -> Result<(), Error> {
+        wait_any(&[&self.channel, source], None)
     }
 
     fn resize(&mut self, width: i32, height: i32) -> Result<(), Error> {
@@ -165,6 +171,11 @@ impl Window {
         Ok(())
     }
 
+    /// Tells the desktop to read its settings again.
+    pub fn reload_desktop(&self) -> Result<(), Error> {
+        self.send(&Request::Reload, false)
+    }
+
     pub fn set_title(&self, title: &str) -> Result<(), Error> {
         self.send(&Request::Title(title.into()), false)
     }
@@ -176,18 +187,24 @@ pub fn load_fonts() -> Result<Fonts, Error> {
         let data = files::read(&alloc::format!("{FONTS}/{name}.ttf"))?;
         Typeface::parse(data).ok_or(Error::DiskProblem)
     };
-    Ok(Fonts { regular: load("Geist-Regular")?, medium: load("Geist-Medium")? })
+    Ok(Fonts {
+        regular: load("Inter-Regular")?,
+        medium: load("Inter-Medium")?,
+        semibold: load("Inter-SemiBold")?,
+        light: load("InterDisplay-Light")?,
+    })
 }
 
 /// Shows a program in a window until somebody closes it.
 pub fn run<A: App>(
     mut app: A,
+    name: &str,
     title: &str,
     size: (i32, i32),
     min: (i32, i32),
 ) -> Result<(), Error> {
     let mut fonts = load_fonts()?;
-    let mut window = Window::open(title, size, min)?;
+    let mut window = Window::open(name, title, size, min)?;
     let mut interface = Interface::new(Theme::DARK);
     let mut shown = Scene::default();
     let mut next_tick = app.timer().map(|(every, _)| time() + every);
@@ -228,6 +245,9 @@ pub fn run<A: App>(
             window.set_cursor(if is_text { Cursor::Text } else { Cursor::Arrow })?;
             if let Some(message) = message {
                 app.update(message);
+                if app.changes_desktop() {
+                    window.reload_desktop()?;
+                }
             }
         }
         if let Some(tick) = next_tick

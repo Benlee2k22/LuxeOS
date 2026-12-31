@@ -1,0 +1,5 @@
+files files Files
+terminal terminal Terminal
+sketch sketch Sketch
+gallery controls Controls
+settings settings Settings

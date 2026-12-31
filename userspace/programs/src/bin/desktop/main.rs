@@ -7,12 +7,17 @@
 
 extern crate alloc;
 
-mod background;
 mod client;
 mod desktop;
 mod frame;
+mod ghost;
+mod look;
 mod menu;
 mod pointer;
+mod shortcuts;
+mod start;
+mod status;
+mod taskbar;
 
 use luxe_sdk::messages::{Listener, OwnScreen};
 use luxe_sdk::{Error, fail, print};

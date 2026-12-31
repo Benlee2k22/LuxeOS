@@ -304,11 +304,14 @@ fn check_isolation(screen: &mut StartScreen) {
         }
         let process = test.process;
         // The last thread lets go of the program a moment after its end, and
-        // then the cleaner frees both.
-        let limit = timer::now() + 1_000_000;
+        // then the cleaner frees both. Tries are counted instead of time, because
+        // a virtual machine can stand still while its clock goes on.
         drop(test.output);
         let gone = || Arc::strong_count(&process) == 1 && sched::is_clean();
-        while !gone() && timer::now() < limit {
+        for _ in 0..5000 {
+            if gone() {
+                break;
+            }
             sched::sleep(200);
         }
         drop(process);

@@ -35,7 +35,9 @@ pub struct Typeface {
     metrics: Table,
     /// The part of the character map we understand, and its format.
     characters: (usize, u16),
-    pictures: BTreeMap<(u16, char), Picture>,
+    /// Distances between pairs of letters. The first table that we understand.
+    kerning: Option<Table>,
+    pictures: BTreeMap<(u16, char, u8), Picture>,
 }
 
 fn u16_at(data: &[u8], at: usize) -> Option<u16> {
@@ -54,6 +56,8 @@ struct Transform {
     /// Matrix in 1/16,384.
     matrix: [i64; 4],
     shift: (i64, i64),
+    /// Moves everything to the right, in path coordinates.
+    right: i32,
     size: i32,
     units: i32,
 }
@@ -69,7 +73,10 @@ impl Transform {
             (pixels + whole / 2).div_euclid(whole) as i32
         };
         // Fonts count upwards, screens downwards.
-        Point::new(place(a * x + c * y, self.shift.0), -place(b * x + d * y, self.shift.1))
+        Point::new(
+            place(a * x + c * y, self.shift.0) + self.right,
+            -place(b * x + d * y, self.shift.1),
+        )
     }
 }
 
@@ -122,6 +129,11 @@ impl Typeface {
             outlines: table(b"glyf")?,
             metrics: table(b"hmtx")?,
             characters,
+            kerning: table(b"kern").and_then(|(start, _)| {
+                let is_simple = u16_at(&data, start)? == 0 && u16_at(&data, start + 8)? == 1;
+                let count = usize::from(u16_at(&data, start + 10)?);
+                is_simple.then_some((start + 18, count))
+            }),
             pictures: BTreeMap::new(),
             data,
         })
@@ -338,18 +350,46 @@ impl Typeface {
         self.find_glyph(c).is_some()
     }
 
+    /// How much closer two characters come, in 1/64 pixel. Usually negative.
+    pub fn kerning(&self, before: Option<char>, c: char, size: u16) -> i32 {
+        let find = || {
+            let (start, count) = self.kerning?;
+            let left = self.find_glyph(before?)?;
+            let wanted = usize::from(left) << 16 | usize::from(self.find_glyph(c)?);
+            let (mut low, mut high) = (0, count);
+            while low < high {
+                let middle = (low + high) / 2;
+                let at = start + middle * 6;
+                match u32_at(&self.data, at)?.cmp(&wanted) {
+                    core::cmp::Ordering::Less => low = middle + 1,
+                    core::cmp::Ordering::Greater => high = middle,
+                    core::cmp::Ordering::Equal => return i16_at(&self.data, at + 4),
+                }
+            }
+            None
+        };
+        find().unwrap_or(0) * i32::from(size.min(LARGEST_SIZE)) * 64 / self.units
+    }
+
     /// Returns a glyph, or the one for unknown characters.
     pub fn picture(&mut self, c: char, size: u16) -> &Picture {
+        self.picture_at(c, size, 0)
+    }
+
+    /// The same, moved to the right by some quarters of a pixel.
+    pub fn picture_at(&mut self, c: char, size: u16, quarters: u8) -> &Picture {
         let size = size.min(LARGEST_SIZE);
-        if self.pictures.len() >= MOST_PICTURES && !self.pictures.contains_key(&(size, c)) {
-            self.pictures.clear();
-        }
-        let missing = !self.pictures.contains_key(&(size, c));
+        let key = (size, c, quarters);
+        let missing = !self.pictures.contains_key(&key);
         if missing {
+            if self.pictures.len() >= MOST_PICTURES {
+                self.pictures.clear();
+            }
             let glyph = self.find_glyph(c).unwrap_or(0);
             let transform = Transform {
                 matrix: [1 << 14, 0, 0, 1 << 14],
                 shift: (0, 0),
+                right: i32::from(quarters) * PIXEL / 4,
                 size: size.into(),
                 units: self.units,
             };
@@ -357,21 +397,29 @@ impl Typeface {
             let whole = self.trace(glyph, transform, 0, &mut path).is_some();
             let mask = if whole { path.fill() } else { Mask::default() };
             let advance = self.advance(glyph, size);
-            self.pictures.insert((size, c), Picture { mask, advance });
+            self.pictures.insert(key, Picture { mask, advance });
         }
-        &self.pictures[&(size, c)]
+        &self.pictures[&key]
     }
 
     /// Width of a text in pixels.
     pub fn measure(&mut self, text: &str, size: u16) -> i32 {
-        let width: i32 = text.chars().map(|c| self.picture(c, size).advance).sum();
+        let mut before = None;
+        let mut width = 0;
+        for c in text.chars() {
+            width += self.kerning(before, c, size) + self.picture(c, size).advance;
+            before = Some(c);
+        }
         (width + 63) / 64
     }
 
     /// The longest start of a text that fits, in bytes.
     pub fn fit(&mut self, text: &str, size: u16, width: i32) -> usize {
         let mut used = 0;
+        let mut before = None;
         for (at, c) in text.char_indices() {
+            used += self.kerning(before, c, size);
+            before = Some(c);
             used += self.picture(c, size).advance;
             if used > width * 64 {
                 return at;
@@ -458,6 +506,18 @@ mod tests {
     }
 
     #[test]
+    fn pairs_come_closer() {
+        let mut face = Typeface::parse(font("Inter-Regular.ttf")).unwrap();
+        assert!(face.kerning(Some('A'), 'V', 100) < -200);
+        assert_eq!(face.kerning(None, 'V', 100), 0);
+        assert_eq!(face.kerning(Some('字'), 'V', 100), 0);
+        assert!(face.measure("AV", 100) < face.measure("A", 100) + face.measure("V", 100));
+        // A quarter of a pixel further, the same letter covers other pixels.
+        let first = face.picture_at('l', 14, 0).mask.coverage.clone();
+        assert_ne!(first, face.picture_at('l', 14, 2).mask.coverage);
+    }
+
+    #[test]
     fn damaged_fonts_never_crash() {
         let good = font("Geist-Medium.ttf");
         assert!(Typeface::parse(good[..200].to_vec()).is_none());
@@ -473,6 +533,7 @@ mod tests {
                 data[at] = (value >> 1) as u8;
             }
             let Some(mut face) = Typeface::parse(data) else { continue };
+            face.kerning(Some('A'), 'V', 14);
             for c in ('A'..='z').chain("é€ß".chars()) {
                 face.picture(c, 14);
             }

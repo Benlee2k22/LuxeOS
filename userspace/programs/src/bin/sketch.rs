@@ -43,7 +43,7 @@ fn clear_place(s: i32) -> Rect {
 
 fn sketch() -> Result<(), Error> {
     let mut fonts = load_fonts()?;
-    let mut window = Window::open("Sketch", (640, 420), (400, 200))?;
+    let mut window = Window::open("sketch", "Sketch", (640, 420), (400, 200))?;
     let mut tools = Tools { color: 2, width: 1 };
     // Where the last stroke ended while the button is down.
     let mut last: Option<(i32, i32)> = None;

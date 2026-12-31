@@ -39,6 +39,8 @@ pub enum Request {
         height: i32,
         min_width: i32,
         min_height: i32,
+        /// The name of the program, which decides its icon in the taskbar.
+        app: String,
         title: String,
     },
     /// Comes together with shared memory that holds `width * height` pixels.
@@ -51,6 +53,8 @@ pub enum Request {
     Commit(Rect),
     Title(String),
     Cursor(Cursor),
+    /// The settings of the desktop have changed.
+    Reload,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -128,13 +132,15 @@ fn text(bytes: &[u8]) -> Option<String> {
 impl Request {
     pub fn encode(&self) -> Vec<u8> {
         match self {
-            Self::Create { width, height, min_width, min_height, title } => {
-                Writer::new(1).numbers(&[*width, *height, *min_width, *min_height]).text(title)
+            Self::Create { width, height, min_width, min_height, app, title } => {
+                let sizes = [*width, *height, *min_width, *min_height];
+                Writer::new(1).numbers(&sizes).text(&alloc::format!("{app}\n{title}"))
             }
             Self::Attach { width, height } => Writer::new(2).numbers(&[*width, *height]).0,
             Self::Commit(r) => Writer::new(3).numbers(&[r.x, r.y, r.width, r.height]).0,
             Self::Title(title) => Writer::new(4).text(title),
             Self::Cursor(cursor) => Writer::new(5).numbers(&[*cursor as i32]).0,
+            Self::Reload => Writer::new(6).0,
         }
     }
 
@@ -148,7 +154,10 @@ impl Request {
                 if ![width, height, min_width, min_height].iter().all(|side| sides.contains(side)) {
                     return None;
                 }
-                Self::Create { width, height, min_width, min_height, title: text(rest)? }
+                let text = text(rest)?;
+                let (app, title) = text.split_once('\n')?;
+                let (app, title) = (app.into(), title.into());
+                Self::Create { width, height, min_width, min_height, app, title }
             }
             2 => {
                 let ([width, height], _) = numbers(rest)?;
@@ -168,6 +177,7 @@ impl Request {
                 [2] => Cursor::Cross,
                 _ => return None,
             }),
+            6 => Self::Reload,
             _ => return None,
         })
     }
@@ -240,11 +250,19 @@ mod tests {
     fn requests_survive_the_way() {
         let title = "Über 日本".to_string();
         for request in [
-            Request::Create { width: 5, height: 6, min_width: 1, min_height: 8192, title },
+            Request::Create {
+                width: 5,
+                height: 6,
+                min_width: 1,
+                min_height: 8192,
+                app: "test".into(),
+                title,
+            },
             Request::Attach { width: 640, height: 480 },
             Request::Commit(Rect::new(-1, 2, 3, 4)),
             Request::Title(String::new()),
             Request::Cursor(Cursor::Cross),
+            Request::Reload,
         ] {
             assert_eq!(Request::decode(&request.encode()), Some(request));
         }

@@ -56,6 +56,11 @@ impl Stream {
         result.map_or(Kind::Pipe, |_| Info::from_bytes(&bytes).kind)
     }
 
+    /// Whether `read` returns without waiting. Only pipes know that.
+    pub fn is_ready(self) -> bool {
+        crate::messages::is_ready(&self)
+    }
+
     pub fn is_console(self) -> bool {
         self.kind() == Kind::Console
     }

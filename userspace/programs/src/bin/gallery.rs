@@ -125,7 +125,7 @@ fn main() {
         name: String::new(),
         size: 0,
     };
-    if let Err(e) = luxe_window::run(app, "Controls", (520, 450), (460, 420)) {
+    if let Err(e) = luxe_window::run(app, "gallery", "Controls", (520, 450), (460, 420)) {
         luxe_programs::explain_window_error(e);
     }
 }

@@ -11,6 +11,7 @@
 
 extern crate alloc;
 
+pub mod design;
 mod element;
 mod interface;
 mod layout;
@@ -19,7 +20,7 @@ mod theme;
 
 pub use element::{Element, TextStyle, button, column, row, text};
 pub use interface::{Input, Interface};
-pub use scene::{Fonts, Scene, Shape};
+pub use scene::{Fonts, Scene, Shape, Weight};
 pub use theme::Theme;
 
 /// A program with a window.
@@ -32,6 +33,11 @@ pub trait App {
 
     /// Changes the state.
     fn update(&mut self, message: Self::Message);
+
+    /// Whether the last message changed settings of the desktop.
+    fn changes_desktop(&mut self) -> bool {
+        false
+    }
 
     /// A message to receive again and again, and the time between two in
     /// microseconds. `None` lets the program sleep until something happens.

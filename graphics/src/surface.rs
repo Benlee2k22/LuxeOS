@@ -1,4 +1,6 @@
-use crate::{Color, Font, Image, Mask, Typeface};
+use alloc::vec::Vec;
+
+use crate::{Bitmap, Color, Font, Image, Mask, Typeface};
 
 /// A rectangle in whole pixels.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -207,17 +209,40 @@ impl<'a> Surface<'a> {
         }
     }
 
+    /// Mixes a colour over a rectangle with round corners.
+    pub fn glow(&mut self, rect: Rect, radius: i32, color: Color, strength: u8) {
+        let radius = radius.min(rect.width / 2).min(rect.height / 2).max(0);
+        let r = rect.intersect(self.clip);
+        for y in r.y..r.bottom() {
+            let from_end = (y - rect.y).min(rect.bottom() - 1 - y);
+            if from_end >= radius {
+                self.tint(Rect::new(r.x, y, r.width, 1), color, strength);
+                continue;
+            }
+            for x in r.x..r.right() {
+                let from_side = (x - rect.x).min(rect.right() - 1 - x);
+                let coverage = u32::from(corner_coverage(radius, from_side, from_end));
+                self.blend(x, y, color, (coverage * u32::from(strength) / 255) as u8);
+            }
+        }
+    }
+
     /// Draws the edge of a rectangle with round corners, one pixel or more wide.
     pub fn outline(&mut self, rect: Rect, radius: i32, width: i32, color: Color) {
+        self.ring(rect, radius, width, color, 255);
+    }
+
+    /// Like `outline`, with a colour that lets some of the ground through.
+    pub fn ring(&mut self, rect: Rect, radius: i32, width: i32, color: Color, strength: u8) {
         let radius = radius.min(rect.width / 2).min(rect.height / 2).max(0);
         let corner = radius.max(width);
         for along in 0..width {
             let line = Rect::new(rect.x + corner, rect.y + along, rect.width - 2 * corner, 1);
-            self.fill(line, color);
-            self.fill(line.moved(0, rect.height - 1 - 2 * along), color);
+            self.tint(line, color, strength);
+            self.tint(line.moved(0, rect.height - 1 - 2 * along), color, strength);
             let line = Rect::new(rect.x + along, rect.y + corner, 1, rect.height - 2 * corner);
-            self.fill(line, color);
-            self.fill(line.moved(rect.width - 1 - 2 * along, 0), color);
+            self.tint(line, color, strength);
+            self.tint(line.moved(rect.width - 1 - 2 * along, 0), color, strength);
         }
         for row in 0..corner {
             for column in 0..corner {
@@ -228,6 +253,7 @@ impl<'a> Surface<'a> {
                     corner_coverage((radius - width).max(0), column - width, row - width)
                 };
                 let coverage = outer.saturating_sub(inner);
+                let coverage = (u32::from(coverage) * u32::from(strength) / 255) as u8;
                 for x in [rect.x + column, rect.right() - 1 - column] {
                     for y in [rect.y + row, rect.bottom() - 1 - row] {
                         self.blend(x, y, color, coverage);
@@ -248,12 +274,79 @@ impl<'a> Surface<'a> {
     ) -> i32 {
         let (face, size) = font;
         let mut pen = x * 64;
+        let mut before = None;
         for c in text.chars() {
-            let picture = face.picture(c, size);
-            self.mask(&picture.mask, (pen + 32).div_euclid(64), baseline, color);
+            pen += face.kerning(before, c, size);
+            before = Some(c);
+            // Letters can start on every quarter of a pixel.
+            let quarters = (pen + 8).div_euclid(16);
+            let picture = face.picture_at(c, size, quarters.rem_euclid(4) as u8);
+            self.mask(&picture.mask, quarters.div_euclid(4), baseline, color);
             pen += picture.advance;
         }
         (pen + 32).div_euclid(64)
+    }
+
+    /// Draws a picture with transparency. `opacity` runs from 0 to 255.
+    pub fn bitmap(&mut self, bitmap: &Bitmap, x: i32, y: i32, opacity: u8) {
+        let r = Rect::new(x, y, bitmap.width, bitmap.height).intersect(self.clip);
+        for row in r.y..r.bottom() {
+            let source = &bitmap.row(row - y)[(r.x - x) as usize..];
+            if bitmap.is_opaque && opacity == 255 {
+                let target = self.row_mut(row, r.x, r.width);
+                let source = &source[..target.len()];
+                target.copy_from_slice(source);
+                target.iter_mut().for_each(|pixel| *pixel &= 0xff_ff_ff);
+                continue;
+            }
+            for (pixel, &top) in self.row_mut(row, r.x, r.width).iter_mut().zip(source) {
+                *pixel = match (top >> 24, opacity) {
+                    (0, _) => continue,
+                    (255, 255) => top & 0xff_ff_ff,
+                    _ => add_layer(*pixel, top, opacity),
+                };
+            }
+        }
+    }
+
+    /// Mixes another picture of the same area over this one, made smaller around
+    /// its middle and moved down. `size` is in thousandths. This is how windows
+    /// and menus appear and disappear.
+    pub fn mix(&mut self, picture: &[u32], area: Rect, size: i32, down: i32, opacity: u8) {
+        if picture.len() < (area.width.max(0) as usize) * (area.height.max(0) as usize) {
+            return;
+        }
+        let r = area.intersect(self.clip);
+        let size = i64::from(size.max(1));
+        // Places in the picture, in 1/256 of a pixel.
+        let place = |at: i32, length: i32| {
+            let from_middle = i64::from(2 * at - length + 1) * 128;
+            let place = from_middle * 1000 / size + i64::from(length - 1) * 128;
+            (place.div_euclid(256) as i32, (place.rem_euclid(256)) as u8)
+        };
+        // Places repeat in every row, and dividing is slow.
+        let columns: Vec<_> = (r.x..r.right()).map(|x| place(x - area.x, area.width)).collect();
+        let width = area.width as usize;
+        for y in r.y..r.bottom() {
+            let (row, down_part) = place(y - area.y - down, area.height);
+            if row < 0 || row >= area.height {
+                continue;
+            }
+            let next = (row + 1).min(area.height - 1) as usize;
+            let (upper, lower) = (&picture[row as usize * width..], &picture[next * width..]);
+            let (upper, lower) = (&upper[..width], &lower[..width]);
+            for (pixel, &(column, along)) in self.row_mut(y, r.x, r.width).iter_mut().zip(&columns)
+            {
+                if column < 0 || column >= area.width {
+                    continue;
+                }
+                let column = column as usize;
+                let after = (column + 1).min(width - 1);
+                let top = Color(upper[after]).over(Color(upper[column]), along);
+                let bottom = Color(lower[after]).over(Color(lower[column]), along);
+                *pixel = bottom.over(top, down_part).over(Color(*pixel), opacity).0;
+            }
+        }
     }
 
     /// Draws a picture with its top left corner at `x, y`.
@@ -316,12 +409,31 @@ impl<'a> Surface<'a> {
     }
 }
 
+/// Adds a pixel with transparency, whose colours are multiplied already.
+fn add_layer(below: u32, top: u32, opacity: u8) -> u32 {
+    let strength = u32::from(opacity);
+    let hidden = 255 - ((top >> 24) * strength + 127) / 255;
+    let part = |shift: u32| {
+        let light = (top >> shift & 0xff) * strength + (below >> shift & 0xff) * hidden;
+        ((light + 127) / 255).min(255) << shift
+    };
+    part(16) | part(8) | part(0)
+}
+
 /// How much of a pixel lies inside a round corner. Columns and rows count from
 /// the outside.
 pub(crate) fn corner_coverage(radius: i32, column: i32, row: i32) -> u8 {
     const STEPS: i32 = 8;
     if column >= radius || row >= radius {
         return 255;
+    }
+    // Most pixels lie completely inside or outside.
+    let square = |x: i32, y: i32| x * x + y * y;
+    if square(radius - column, radius - row) <= radius * radius {
+        return 255;
+    }
+    if square(radius - column - 1, radius - row - 1) >= radius * radius {
+        return 0;
     }
     // Look at 64 places in the pixel, measured in 1/16 of a pixel.
     let limit = (radius * 2 * STEPS) * (radius * 2 * STEPS);
@@ -408,6 +520,23 @@ mod tests {
         assert_eq!(a.union(Rect::default()), a);
         assert!(a.union(b).contains_rect(b) && !a.contains_rect(b));
         assert_eq!(a.inset(-1), Rect::new(-1, -1, 6, 6));
+    }
+
+    #[test]
+    fn layers_are_mixed() {
+        assert_eq!(add_layer(0x204060, 0x80402010, 255), 0x504040);
+        assert_eq!(add_layer(0x204060, 0xffffffff, 0), 0x204060);
+        let mut pixels = [0; 100];
+        let mut s = Surface::new(&mut pixels, 10, 10).unwrap();
+        let area = Rect::new(1, 1, 8, 8);
+        s.mix(&[0xffffff; 64], area, 1000, 0, 255);
+        assert_eq!(
+            (s.row(1, 1, 1)[0], s.row(8, 8, 1)[0], s.row(0, 0, 1)[0]),
+            (0xffffff, 0xffffff, 0)
+        );
+        s.mix(&[0; 64], area, 500, 0, 255);
+        assert_eq!((s.row(1, 1, 1)[0], s.row(5, 5, 1)[0]), (0xffffff, 0));
+        s.mix(&[0; 63], area, 500, 0, 255);
     }
 
     #[test]

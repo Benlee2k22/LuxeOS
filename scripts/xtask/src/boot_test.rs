@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use crate::qemu::{self, Machine};
 use crate::qmp::Qmp;
 use crate::sparse::SparseDisk;
-use crate::{Result, build_image, contents, image, output};
+use crate::{First, Result, build_image, contents, image, output};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 const KERNEL_START: u64 = 0xffff_ffff_8000_0000;
@@ -41,7 +41,7 @@ struct Report {
 }
 
 pub fn run() -> Result<()> {
-    let disk = build_image(&[])?;
+    let disk = build_image(&[], First::Terminal)?;
     let machines = [
         ("boot", Machine::default()),
         // Little memory, one processor, and an old chipset with a SATA
@@ -84,6 +84,7 @@ pub fn run() -> Result<()> {
     check_persistence()?;
     check_power()?;
     check_desktop()?;
+    check_desktop_at_start()?;
 
     // Each kind of fatal error must end in a report with the right reason.
     for (feature, reason) in [
@@ -91,7 +92,7 @@ pub fn run() -> Result<()> {
         ("fault-test", "page fault reading from address 0x10: nothing is there"),
         ("overflow-test", "the kernel stack is full"),
     ] {
-        let disk = build_image(&[feature])?;
+        let disk = build_image(&[feature], First::Terminal)?;
         let machine = Machine::default();
         let report = boot(feature, &machine, &disk, "PANIC REPORT COMPLETE", no_actions)?;
         check_idle(&report)?;
@@ -103,7 +104,7 @@ pub fn run() -> Result<()> {
 
     // A damaged kernel must give a clear message, not a crash.
     let damaged = output()?.join("damaged-kernel.img");
-    let contents = image::Contents { kernel: b"not a kernel".into(), ..contents()? };
+    let contents = image::Contents { kernel: b"not a kernel".into(), ..contents(First::Terminal)? };
     image::save(&image::create(&contents)?, &damaged)?;
     boot(
         "damaged-kernel",
@@ -200,7 +201,7 @@ fn wait_for_text(log: &Path, text: &str) -> Result<()> {
 /// Types commands and checks that programs run, crash alone and can be stopped.
 /// Then leaves the machine alone and checks that it really sleeps.
 fn check_input() -> Result<()> {
-    let disk = build_image(&["input-test"])?;
+    let disk = build_image(&["input-test"], First::Terminal)?;
     let actions: Actions = |qmp, log| {
         for (keys, answer) in [
             ("echo Luxe £23<\n", "screen: Luxe £2\r\n"),
@@ -251,7 +252,7 @@ fn check_input() -> Result<()> {
 /// same disk and looks for them. Also inspects the disk from the outside.
 fn check_persistence() -> Result<()> {
     let image = output()?.join("persistence.img");
-    std::fs::copy(build_image(&["input-test"])?, &image)?;
+    std::fs::copy(build_image(&["input-test"], First::Terminal)?, &image)?;
     let machine = Machine { keep_changes: true, ..Default::default() };
 
     let actions: Actions = |qmp, log| {
@@ -441,79 +442,135 @@ impl Hand {
     }
 }
 
-/// Uses the desktop with the mouse and looks at the pixels.
-fn check_desktop() -> Result<()> {
-    const GRAPHITE: [u8; 3] = [0x18, 0x18, 0x1b];
-    /// Waits until all of these places have the right colours.
-    fn see(qmp: &mut Qmp, what: &str, places: &[(usize, usize, [u8; 3])]) -> Result<()> {
-        let path = output()?.join("desktop.ppm");
-        let started = Instant::now();
-        loop {
-            qmp.screenshot(&path, "ppm")?;
-            let picture = Picture::read(&std::fs::read(&path)?)?;
-            let pixels = picture.pixels.as_chunks::<3>().0;
-            let is_right =
-                |&(x, y, color): &(usize, usize, _)| pixels[y * picture.width + x] == color;
-            if places.iter().all(is_right) {
-                std::fs::remove_file(&path)?;
-                return Ok(());
-            }
-            if started.elapsed() > Duration::from_secs(20) {
-                qmp.screenshot(&output()?.join("desktop-wrong.png"), "png")?;
-                return Err(format!("desktop: {what} looks wrong, see desktop-wrong.png").into());
-            }
-            std::thread::sleep(Duration::from_millis(100));
+/// Waits until the picture is right. `check` gets a function that returns the
+/// red, green and blue parts of a pixel.
+fn see(
+    qmp: &mut Qmp,
+    what: &str,
+    check: impl Fn(&dyn Fn(usize, usize) -> [u8; 3]) -> bool,
+) -> Result<()> {
+    let path = output()?.join("desktop.ppm");
+    let started = Instant::now();
+    loop {
+        qmp.screenshot(&path, "ppm")?;
+        let picture = Picture::read(&std::fs::read(&path)?)?;
+        let pixels = picture.pixels.as_chunks::<3>().0;
+        if check(&|x, y| pixels[y * picture.width + x]) {
+            std::fs::remove_file(&path)?;
+            return Ok(());
         }
+        if started.elapsed() > Duration::from_secs(20) {
+            qmp.screenshot(&output()?.join("desktop-wrong.png"), "png")?;
+            return Err(format!("desktop: {what} looks wrong, see desktop-wrong.png").into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
+}
 
-    let disk = build_image(&["input-test"])?;
+/// Whether the wallpaper, the taskbar and nothing else are on a screen of
+/// 1280 × 800.
+fn is_empty_desktop(pixel: &dyn Fn(usize, usize) -> [u8; 3]) -> bool {
+    let is_light = |x, y| pixel(x, y).iter().map(|&part| u32::from(part)).sum::<u32>() > 250;
+    let is_dark = |x, y| pixel(x, y).iter().all(|&part| part < 40);
+    // A ribbon on the right, black on the left, and glass with a light edge.
+    is_light(1050, 560) && is_dark(300, 300) && is_dark(640, 200) && is_light(300, 732)
+}
+
+fn press(qmp: &mut Qmp, keys: &[&str]) -> Result<()> {
+    for key in keys {
+        qmp.console(&format!("sendkey {key} 20"))?;
+        std::thread::sleep(Duration::from_millis(120));
+    }
+    Ok(())
+}
+
+/// The normal disk must lead to the desktop without any typing.
+fn check_desktop_at_start() -> Result<()> {
+    let disk = build_image(&[], First::Desktop)?;
+    let actions: Actions = |qmp, _| {
+        see(qmp, "the desktop after starting", is_empty_desktop)?;
+        qmp.screenshot(&output()?.join("desktop.png"), "png")
+    };
+    boot("desktop-start", &Machine::default(), &disk, READY, actions)?;
+    println!("passed: desktop at start");
+    Ok(())
+}
+
+/// Uses the desktop with mouse and keyboard and looks at the pixels.
+fn check_desktop() -> Result<()> {
+    const CONTENT: [u8; 3] = [0x09, 0x09, 0x0b];
+    const CARD: [u8; 3] = [0x18, 0x18, 0x1b];
+    let disk = build_image(&["input-test"], First::Terminal)?;
     let actions: Actions = |qmp, log| {
-        let mut hand = Hand { x: 640, y: 520 };
+        let mut hand = Hand { x: 640, y: 400 };
         type_text(qmp, "desktop\n")?;
         wait_for_text(log, "screen: The desktop is open")?;
-        see(qmp, "the first window", &[(640, 170, GRAPHITE), (100, 100, MIDNIGHT_BLACK)])?;
-        hand.drag(qmp, (500, 175), (400, 115))?;
-        see(qmp, "the moved window", &[(600, 110, GRAPHITE), (880, 600, MIDNIGHT_BLACK)])?;
-        // The button "More" turns "Reset" on.
-        for _ in 0..3 {
-            hand.click(qmp, 419, 216)?;
-        }
-        see(qmp, "the button", &[(467, 216, ELECTRIC_PURPLE)])?;
-        qmp.screenshot(&output()?.join("desktop.png"), "png")?;
-        hand.drag(qmp, (400, 115), (0, 400))?;
-        see(qmp, "the window on the left", &[(20, 790, GRAPHITE), (900, 700, MIDNIGHT_BLACK)])?;
-        // The button to close it, and the last item in the menu.
-        hand.click(qmp, 619, 18)?;
-        wait_for_text(log, "(gallery): Some(Finished(0))")?;
-        hand.click(qmp, 1000, 300)?;
-        hand.click(qmp, 1050, 395)?;
+        see(qmp, "the empty desktop", is_empty_desktop)?;
+
+        // The first program in the Start menu shows files.
+        press(qmp, &["f10", "down", "ret"])?;
+        see(qmp, "Files", |pixel| pixel(700, 500) == CONTENT && pixel(230, 500) == CARD)?;
+        hand.drag(qmp, (600, 90), (500, 60))?;
+        see(qmp, "the moved window", |pixel| pixel(130, 500) == CARD)?;
+        hand.drag(qmp, (500, 60), (0, 400))?;
+        see(qmp, "the window on the left", |pixel| pixel(20, 715) == CARD)?;
+        // Double-click makes it as large as possible, and the cross closes it.
+        hand.click(qmp, 300, 20)?;
+        hand.click(qmp, 300, 20)?;
+        see(qmp, "the large window", |pixel| pixel(1260, 500) == CONTENT)?;
+        hand.click(qmp, 1255, 20)?;
+        wait_for_text(log, "(files): Some(Finished(0))")?;
+        see(qmp, "the desktop without the window", is_empty_desktop)?;
+
+        // Search finds programs. The third control is the kind of clock.
+        press(qmp, &["f10", "s", "e", "t", "t", "ret"])?;
+        see(qmp, "Settings", |pixel| pixel(640, 625) == CONTENT && pixel(500, 170) == CARD)?;
+        press(qmp, &["tab", "tab", "tab", "spc", "alt-f4"])?;
+        wait_for_text(log, "(settings): Some(Finished(0))")?;
+
+        // The terminal runs commands in a window, and stops them.
+        press(qmp, &["f10", "t", "e", "r", "ret"])?;
+        see(qmp, "Terminal", |pixel| pixel(1000, 600) == CONTENT)?;
+        std::thread::sleep(Duration::from_millis(500));
+        type_text(qmp, "echo inside > inside.txt\n")?;
+        wait_for_text(log, "(echo): Some(Finished(0))")?;
+        type_text(qmp, "primes\n")?;
+        std::thread::sleep(Duration::from_millis(1500));
+        press(qmp, &["ctrl-c"])?;
+        wait_for_text(log, "(primes): Some(Stopped)")?;
+        type_text(qmp, "exit\n")?;
+        wait_for_text(log, "(terminal): Some(Finished(0))")?;
+
+        // The last item of the desktop's own menu leads back.
+        hand.go(qmp, 1150, 400)?;
+        qmp.console("mouse_button 2")?;
+        std::thread::sleep(Duration::from_millis(60));
+        qmp.console("mouse_button 0")?;
+        std::thread::sleep(Duration::from_millis(300));
+        press(qmp, &["up", "ret"])?;
         wait_for_text(log, "screen: Desktop 1280 × 800: ")?;
-        type_text(qmp, "echo back again\n")?;
-        wait_for_text(log, "screen: back again")?;
+        type_text(qmp, "show /settings/desktop.txt\n")?;
+        wait_for_text(log, "screen: 24-hour clock: no")?;
+        type_text(qmp, "show inside.txt\n")?;
+        wait_for_text(log, "screen: inside")?;
+
         // A program that gave the screen back must not reach it any more.
         type_text(qmp, "crash 13\n")?;
         wait_for_text(log, "(crash): Some(Fault(\"wrote to 0x10000")?;
         // The way out when a desktop does not react.
         type_text(qmp, "desktop\n")?;
-        see(qmp, "the second desktop", &[(640, 170, GRAPHITE), (100, 100, MIDNIGHT_BLACK)])?;
-        // The menu works without a mouse as well.
-        qmp.console("sendkey f10 20")?;
-        std::thread::sleep(Duration::from_millis(100));
-        for key in ["down", "down", "ret"] {
-            qmp.console(&format!("sendkey {key} 20"))?;
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        see(qmp, "Sketch", &[(640, 185, GRAPHITE), (640, 500, MIDNIGHT_BLACK)])?;
-        qmp.console("sendkey ctrl-alt-backspace 20")?;
+        see(qmp, "the second desktop", is_empty_desktop)?;
+        press(qmp, &["f10", "down", "ret"])?;
+        see(qmp, "Files again", |pixel| pixel(700, 500) == CONTENT)?;
+        press(qmp, &["ctrl-alt-backspace"])?;
         wait_for_text(log, "(desktop): Some(Stopped)")?;
-        wait_for_text(log, "(sketch): Some(Finished(0))")?;
         type_text(qmp, "echo still here\n")?;
         wait_for_text(log, "screen: still here")?;
         std::thread::sleep(Duration::from_secs(1));
         Ok(())
     };
     let report = boot("desktop-end", &Machine::default(), &disk, READY, actions)?;
-    if report.log.matches("(gallery): Some(Finished(0))").count() != 2 {
+    if report.log.matches("(files): Some(Finished(0))").count() != 2 {
         return Err("desktop: programs do not end with it".into());
     }
     println!("passed: desktop");

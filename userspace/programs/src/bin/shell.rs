@@ -10,10 +10,11 @@ use alloc::vec::Vec;
 use core::fmt::Write;
 
 use luxe_sdk::files::{self, File, Handle};
-use luxe_sdk::programs::{Ending, Program};
+use luxe_sdk::messages::wait_any;
+use luxe_sdk::programs::{Ending, Program, stop};
 use luxe_sdk::streams::{ERRORS, INPUT, OUTPUT, Stream, Writer, pipe};
 use luxe_sdk::system::{ConsoleMode, Report, console_size, report, set_console_mode};
-use luxe_sdk::{Error, abi, complain, exit, print};
+use luxe_sdk::{Error, abi, arguments, complain, exit, print};
 use luxe_shell::{Action, COMMANDS, Editor, Group, Job, KeyDecoder, Stage};
 
 luxe_sdk::program!(main);
@@ -22,6 +23,8 @@ const HISTORY: &str = "/settings/history.txt";
 const PROGRAMS: &str = "/system/programs";
 
 struct Shell {
+    /// Characters in a row if this runs in a window instead of on the console.
+    window: Option<usize>,
     editor: Editor,
     keys: KeyDecoder,
 }
@@ -31,8 +34,12 @@ fn say(text: &str) {
 }
 
 fn main() {
+    let window = arguments().next().and_then(|columns| columns.parse().ok());
+    if window.is_none() {
+        start_desktop();
+    }
     welcome();
-    let mut shell = Shell { editor: Editor::default(), keys: KeyDecoder::default() };
+    let mut shell = Shell { window, editor: Editor::default(), keys: KeyDecoder::default() };
     let history = files::read(HISTORY).unwrap_or_default();
     String::from_utf8_lossy(&history).lines().for_each(|line| _ = shell.editor.remember(line));
     // The file only grows while the shell runs. Shorten it now and then.
@@ -40,9 +47,16 @@ fn main() {
         let _ = save_history(shell.editor.history());
     }
     loop {
-        set_console_mode(ConsoleMode::Keys);
+        if window.is_none() {
+            set_console_mode(ConsoleMode::Keys);
+        }
         let line = shell.read_line();
-        set_console_mode(ConsoleMode::Lines);
+        if window.is_none() {
+            set_console_mode(ConsoleMode::Lines);
+        } else if matches!(line.trim(), "exit" | "close") {
+            // Only the window closes. Elsewhere this turns the computer off.
+            return;
+        }
         if shell.editor.remember(&line) {
             // Without a working disk there is just no history.
             let _ = File::append(HISTORY)
@@ -52,6 +66,20 @@ fn main() {
             Ok(jobs) => jobs.into_iter().for_each(|job| shell.run(job)),
             Err(problem) => complain!("{problem}"),
         }
+    }
+}
+
+/// Opens the desktop when the computer starts, unless the disk says otherwise.
+/// Later starts of the shell stay in the terminal.
+fn start_desktop() {
+    const MARK: &str = "/temporary/desktop was started";
+    if files::info("/system/start-desktop").is_err() || files::info(MARK).is_ok() {
+        return;
+    }
+    // Without the mark, a broken desktop could come back again and again.
+    if File::change(MARK).and_then(File::close).is_ok() {
+        let _ = Program::start(&find_program("desktop"), "", [INPUT, OUTPUT, ERRORS], false)
+            .and_then(|desktop| desktop.wait());
     }
 }
 
@@ -85,7 +113,7 @@ fn prompt() -> (String, usize) {
 impl Shell {
     fn read_line(&mut self) -> String {
         let (prompt, length) = prompt();
-        let (columns, _) = console_size();
+        let columns = self.window.unwrap_or_else(|| console_size().0);
         self.editor.start_over();
         say(&self.editor.draw(&prompt, length, columns));
         let mut bytes = [0; 256];
@@ -93,6 +121,7 @@ impl Shell {
         // them one at a time. The kernel keeps the rest.
         loop {
             let read = match INPUT.read(&mut bytes[..1]) {
+                Ok(0) if self.window.is_some() => exit(0),
                 Ok(0) => continue,
                 Ok(read) => read,
                 Err(_) => exit(1),
@@ -185,7 +214,7 @@ impl Shell {
                 return self.run_built_in(command.name, &words);
             }
         }
-        if let Err(problem) = start(job) {
+        if let Err(problem) = start(job, self.window.is_some()) {
             complain!("{problem}");
         }
     }
@@ -285,12 +314,12 @@ fn expand(stage: &Stage) -> Result<String, String> {
 
 /// Starts the programs of a job and waits for them, unless they run in the
 /// background. Returns a sentence if something is wrong.
-fn start(job: Job) -> Result<(), String> {
+fn start(job: Job, in_window: bool) -> Result<(), String> {
     let mut running: Vec<(String, Program)> = Vec::new();
     // What the last program writes, for the next one to read.
     let mut before: Option<Handle> = None;
     let last = job.stages.len() - 1;
-    if job.background {
+    if job.background || in_window {
         // Keys belong to the shell, so programs in the background read nothing.
         before = pipe().ok().map(|(reader, _)| reader);
     }
@@ -352,12 +381,49 @@ fn start(job: Job) -> Result<(), String> {
         print!("{} runs in the background", names.join(" | "));
         return Ok(());
     }
+    if in_window {
+        wait_in_window(&running);
+    }
     for (name, program) in &running {
         if let Ok(Ending::Crashed(reason)) = program.wait() {
             complain!("{name} crashed: {reason}");
         }
     }
     problem.map_or(Ok(()), Err)
+}
+
+/// Waits for programs and stops them when Ctrl+C arrives. On the console, the
+/// kernel does that.
+fn wait_in_window(running: &[(String, Program)]) {
+    const CONTROL_C: u8 = 3;
+    while let Some((_, program)) = running.iter().find(|(_, program)| !program.is_over()) {
+        if wait_any(&[program, &INPUT], None).is_err() {
+            return;
+        }
+        if !INPUT.is_ready() {
+            continue;
+        }
+        let mut byte = [0];
+        let is_over = INPUT.read(&mut byte) == Ok(0);
+        if is_over || byte[0] == CONTROL_C {
+            // The newest programs with these names are ours.
+            let report = report(Report::Programs).unwrap_or_default();
+            for (name, _) in running {
+                let find = |line: &str| {
+                    let words: Vec<&str> = line.split('\t').collect();
+                    let is_same =
+                        words.get(5).is_some_and(|other| find_program(name).ends_with(other));
+                    words[0].parse::<u64>().ok().filter(|_| is_same)
+                };
+                if let Some(number) = report.lines().filter_map(find).max() {
+                    let _ = stop(number);
+                }
+            }
+        }
+        if is_over {
+            return;
+        }
+    }
 }
 
 fn explain(name: &str, error: Error) -> String {

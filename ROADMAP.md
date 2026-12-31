@@ -9,9 +9,9 @@ A phase is done when its features work in a real boot and the tests pass.
 | 3 | Multitasking | Done |
 | 4 | Storage | Done |
 | 5 | Command line | Done |
-| 6 | Graphics engine | Done, waiting for review |
-| 7 | Desktop environment | Next |
-| 8 | Native applications | Planned |
+| 6 | Graphics engine | Done |
+| 7 | Desktop environment | Done, waiting for review |
+| 8 | Native applications | Next |
 | 9 | Networking | Planned |
 | 10 | Package management | Planned |
 | 11 | Physical hardware | Planned |
@@ -93,10 +93,23 @@ Tabs and themes follow with the windows of Phase 8.
 
 ## Phase 7: desktop environment
 
-1. Desktop with a wallpaper, opened at start-up
-2. Taskbar with open windows, clock and status
-3. Start menu with search, and starting programs from it
-4. Notifications and quick settings
-5. Short animations, with a setting that turns all effects off
+- [x] Luxe Glass and a design system for all programs
+- [x] Desktop with wallpaper and icons, opened at start-up
+- [x] Taskbar with open windows, clock and status
+- [x] Start menu with search, recent files, lock and power
+- [x] Messages, and settings for look and clock
+- [x] Short animations, with a setting that turns them off
+- [x] Files, Terminal and Settings, as far as the desktop needs them
+- [ ] Pictures from VirtualBox compared with the owner's reference
+
+## Phase 8: native applications
+
+1. Notes, with selection and clipboard
+2. Photos
+3. Calculator
+4. Files: copy, rename and restore from the bin
+5. Task manager and disk utility
+6. Dropdown lists, dialogs and scrolling in Luxe UI
+7. More settings: wallpaper, time zone, screen
 
 Later phases follow the project brief and get a detailed list when they start.

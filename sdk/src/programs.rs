@@ -42,6 +42,14 @@ impl Program {
         Ok(Self(Handle::from_number(number)))
     }
 
+    pub(crate) fn handle(&self) -> &Handle {
+        &self.0
+    }
+
+    pub fn is_over(&self) -> bool {
+        crate::messages::is_ready(self)
+    }
+
     /// Waits until the program has ended.
     pub fn wait(&self) -> Result<Ending, Error> {
         let mut bytes = vec![0; LONGEST_ENDING];

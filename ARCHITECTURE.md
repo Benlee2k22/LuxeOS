@@ -16,7 +16,8 @@
    screen when it has finished.
 7. It starts its first threads, the disk drivers and the other processors, then
    runs programs from the disk that test multitasking, files and isolation.
-8. It opens the terminal, starts the shell and sleeps whenever nothing happens.
+8. It opens the terminal and starts the shell, which opens the desktop if
+   `/system/start-desktop` exists. Then it sleeps whenever nothing happens.
 
 ## Crates
 
@@ -101,7 +102,7 @@ start-up and panics if one is.
   but never writable and executable.
 - Each program has its own page tables. The kernel's half is the same in all of
   them and closed to programs.
-- Memory is allocated when it is first used, up to 64 MB per program.
+- Memory is allocated when it is first used, up to 256 MB per program.
 - A program enters the kernel with the `syscall` instruction. The kernel copies
   data through its own map after checking that the program owns the address.
 - Breaking a rule ends the program, not the system. Its memory goes back, which
@@ -163,6 +164,20 @@ and `fsck.fat`.
   compares the result with the one before and draws the difference.
 - **Text and shapes** are outlines that become smooth masks in whole numbers,
   without floating point. Programs read the fonts from `/system/fonts`.
+
+## Desktop
+
+- The desktop program draws wallpaper, icons, taskbar, Start menu and menus itself.
+  Only programs have windows of their own.
+- **Glass** reads from a blurred copy of the wallpaper, made once and stored at a
+  sixteenth of its size. Only panels above windows need a fresh blur.
+- **Movements** are one picture of the thing that moves, scaled and faded over the
+  rest. Programs do not notice them.
+- **Terminal** starts a second shell and connects it with two pipes.
+- `/system/apps.txt` lists programs with windows. `/settings/desktop.txt` holds the
+  settings, `/settings/recent.txt` the files opened last, and `/Bin` deleted files.
+- Pictures are PNG files in `assets`. The build tool turns them into QOI files, which
+  are easy to read.
 
 ## Main decisions
 

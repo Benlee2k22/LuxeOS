@@ -5,11 +5,11 @@ More performance. Less noise.
 Luxe OS is a new operating system written in Rust, with its own kernel. It is
 not based on Linux, Windows or any other system.
 
-![Two windows on the Luxe OS desktop in QEMU](docs/screenshots/phase-6-desktop.png)
+![The Luxe OS desktop with the Start menu, in QEMU](docs/screenshots/phase-7-start.png)
 
-**Version 0.0.6 has windows and a mouse.** Luxe OS starts with its terminal. Type
-`desktop` to open the first two programs with windows. A taskbar, a start menu and
-everyday apps do not exist yet.
+**Version 0.0.7 has a desktop.** Luxe OS starts with a wallpaper, a glass taskbar, a
+Start menu and the programs Files, Terminal, Sketch, Controls and Settings. There is
+no network, no sound and no web browser yet.
 See [ROADMAP.md](ROADMAP.md).
 
 ## Run it
@@ -34,7 +34,19 @@ cargo xtask run
 
 [DEVELOPMENT.md](DEVELOPMENT.md) covers building and testing.
 
-## Try it
+## The desktop
+
+- **Start menu:** click the logo, or press F10 or the logo key. Type to search
+  programs and files.
+- **Icons:** drag them to another place, double-click to open, right-click for more.
+- **Files** shows folders and texts, and moves things to the bin.
+- **Settings** has three levels of visual quality, turns animations off and changes
+  the clock.
+- The clock at the bottom right opens messages from programs.
+
+## Commands
+
+Open the Terminal from the taskbar.
 
 `help` lists all commands. Familiar names such as `ls`, `cd`, `cat` and `ps` work
 as well.
@@ -61,10 +73,6 @@ line that starts with a space is not kept, and `history clear` forgets all.
 
 ### Windows
 
-`desktop` opens a window with controls. Click the empty background, or press F10,
-for the menu: it opens **Sketch**, a small drawing program, and leads back to the
-terminal.
-
 | Action | Mouse | Keyboard |
 |---|---|---|
 | Move a window | Drag its title | |
@@ -75,13 +83,15 @@ terminal.
 | Next window | Click it, or use the menu | Alt+Tab |
 | Close | The cross | Alt+F4 |
 
-Ctrl+Alt+Backspace ends the desktop if it ever stops reacting.
+Ctrl+Alt+Backspace ends the desktop if it ever stops reacting. The terminal without
+windows appears, and `desktop` opens it again.
 
 ## Documents
 
 | File | Contents |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the system is put together |
+| [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md) | Luxe Glass, the look of Luxe OS |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | Tools, commands and rules |
 | [ROADMAP.md](ROADMAP.md) | The 14 phases and their status |
 | [PERFORMANCE.md](PERFORMANCE.md) | Targets and real measurements |
@@ -95,6 +105,5 @@ use, study, share and change it. If you pass on a changed version, you must shar
 its source code under the same licence. It comes without any warranty. See
 [LICENSE](LICENSE).
 
-The Geist typeface is used under the SIL Open Font License
-(`assets/fonts/source/LICENSE.txt`). The licence is also on the disk, next to the
-fonts in `/system/fonts`.
+The typefaces Inter and Geist are used under the SIL Open Font License. Both licences
+are in `assets/fonts/source` and on the disk, next to the fonts in `/system/fonts`.

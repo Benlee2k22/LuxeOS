@@ -360,7 +360,9 @@ pub struct Process {
     /// The threads must end as soon as they are about to return to the program.
     stopping: AtomicBool,
     ending: SpinLock<Option<Ending>>,
-    members: SpinLock<Vec<Arc<Thread>>>,
+    /// Weak, because threads hold their program. A thread can even end before it
+    /// gets into this list.
+    members: SpinLock<Vec<Weak<Thread>>>,
 }
 
 /// All programs. They stay alive through their threads, not through this.
@@ -496,7 +498,7 @@ impl Process {
         match sched::start(Priority::Normal, owner, work) {
             Some(thread) => {
                 let id = thread.id;
-                process.members.lock().push(thread.clone());
+                process.members.lock().push(Arc::downgrade(&thread));
                 if process.is_stopping() {
                     // `stop` may have missed the new member.
                     sched::wake(&thread);
@@ -520,8 +522,8 @@ impl Process {
         self.ending.lock().get_or_insert(reason);
         self.stopping.store(true, Ordering::SeqCst);
         let members = core::mem::take(&mut *self.members.lock());
-        for thread in &members {
-            sched::wake(thread);
+        for thread in members.iter().filter_map(Weak::upgrade) {
+            sched::wake(&thread);
         }
     }
 
@@ -531,6 +533,15 @@ impl Process {
             return None;
         }
         self.ending.lock().clone()
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.over.load(Ordering::SeqCst)
+    }
+
+    /// Whoever waits for the end of the program.
+    pub fn watchers(&self) -> &WaitList {
+        &self.watchers
     }
 
     /// Waits until the program is over.
@@ -635,7 +646,7 @@ pub fn end_thread() -> ! {
     {
         let thread = sched::current();
         if let Some(process) = &thread.process {
-            process.members.lock().retain(|member| member.id != thread.id);
+            process.members.lock().retain(|member| member.as_ptr() != Arc::as_ptr(&thread));
             if process.threads.fetch_sub(1, Ordering::SeqCst) == 1 {
                 let handles = core::mem::take(&mut process.handles.lock().open);
                 drop(handles);

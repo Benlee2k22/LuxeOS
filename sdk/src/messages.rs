@@ -6,6 +6,8 @@ use alloc::vec::Vec;
 use luxe_abi::{self as abi, Error, Info, InputEvent, LONGEST_MESSAGE, NO_HANDLE, Screen};
 
 use crate::files::Handle;
+use crate::programs::Program;
+use crate::streams::Stream;
 use crate::{call, harmless};
 
 /// Pixels in memory that other programs can see as well.
@@ -171,10 +173,34 @@ impl Source for Channel {
         self.0.number()
     }
 }
+/// The end of a pipe to read from, or a program whose end matters.
+impl Source for Handle {
+    fn number(&self) -> u64 {
+        Handle::number(self)
+    }
+}
+impl Source for Stream {
+    fn number(&self) -> u64 {
+        Stream::number(*self)
+    }
+}
+impl Source for Program {
+    fn number(&self) -> u64 {
+        self.handle().number()
+    }
+}
 impl Source for OwnScreen {
     fn number(&self) -> u64 {
         self.handle.number()
     }
+}
+
+/// Whether a source has something right now. For the end of a pipe that means
+/// bytes or the end of all, for a program that it is over.
+pub fn is_ready(source: &dyn Source) -> bool {
+    let number = source.number();
+    // A time in the past, so this never waits.
+    harmless(abi::WAIT_ANY, [&raw const number as u64, 1, 0, 0]).is_ok()
 }
 
 /// Waits until one of the sources has something, or until [`crate::time`]

@@ -197,7 +197,7 @@ pub const LONGEST_ITEM: usize = Info::SIZE + 255 * 3;
 pub const OPEN_LIMIT: usize = 256;
 
 /// Most memory one program may use.
-pub const MEMORY_LIMIT: u64 = 64 * 1024 * 1024;
+pub const MEMORY_LIMIT: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i64)]

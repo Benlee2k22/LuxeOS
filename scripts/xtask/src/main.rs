@@ -7,6 +7,7 @@ mod boot_test;
 mod fonts;
 mod image;
 mod logo;
+mod pictures;
 mod qemu;
 mod qmp;
 mod sparse;
@@ -53,13 +54,16 @@ fn dispatch(arguments: &[String]) -> Result<()> {
     match command.as_str() {
         "run" => {
             let machine = qemu::Machine::from_arguments(rest)?;
-            build_image(&[])?;
-            qemu::run_window(&machine, &virtualbox::create(image::create(&contents()?)?)?)
+            build_image(&[], First::Desktop)?;
+            qemu::run_window(
+                &machine,
+                &virtualbox::create(image::create(&contents(First::Desktop)?)?)?,
+            )
         }
-        "build" => build_image(&[]).map(|_| ()),
+        "build" => build_image(&[], First::Desktop).map(|_| ()),
         "virtualbox" => {
-            build_image(&[])?;
-            virtualbox::create(image::create(&contents()?)?).map(|_| ())
+            build_image(&[], First::Desktop)?;
+            virtualbox::create(image::create(&contents(First::Desktop)?)?).map(|_| ())
         }
         "test" => boot_test::run(),
         "check" => check(),
@@ -103,27 +107,39 @@ fn target_folder() -> PathBuf {
 }
 
 /// The programs that go on the disk image, from `userspace/programs`.
-const PROGRAMS: [&str; 26] = [
-    "check", "copy", "count", "crash", "date", "delete", "desktop", "devices", "echo", "find",
-    "folder", "gallery", "list", "log", "move", "primes", "programs", "restart", "search", "shell",
-    "show", "shutdown", "sketch", "stop", "system", "write",
+const PROGRAMS: [&str; 29] = [
+    "check", "copy", "count", "crash", "date", "delete", "desktop", "devices", "echo", "files",
+    "find", "folder", "gallery", "list", "log", "move", "primes", "programs", "restart", "search",
+    "settings", "shell", "show", "shutdown", "sketch", "stop", "system", "terminal", "write",
 ];
 
 /// Files next to the programs, and where they come from in `assets`.
-const OTHER_FILES: [(&str, &str); 6] = [
-    ("fonts/Geist-Regular.ttf", "fonts/source/Geist-Regular.ttf"),
-    ("fonts/Geist-Medium.ttf", "fonts/source/Geist-Medium.ttf"),
+const OTHER_FILES: [(&str, &str); 8] = [
+    ("apps.txt", "apps.txt"),
+    ("fonts/Inter-Regular.ttf", "fonts/source/Inter-Regular.ttf"),
+    ("fonts/Inter-Medium.ttf", "fonts/source/Inter-Medium.ttf"),
+    ("fonts/Inter-SemiBold.ttf", "fonts/source/Inter-SemiBold.ttf"),
+    ("fonts/InterDisplay-Light.ttf", "fonts/source/InterDisplay-Light.ttf"),
     ("fonts/GeistMono-Regular.ttf", "fonts/source/GeistMono-Regular.ttf"),
-    ("fonts/LICENSE.txt", "fonts/source/LICENSE.txt"),
-    ("pictures/logo.lxi", "logo/mark.lxi"),
-    ("pictures/logo-2x.lxi", "logo/mark-2x.lxi"),
+    ("fonts/Inter-LICENSE.txt", "fonts/source/Inter-LICENSE.txt"),
+    ("fonts/Geist-LICENSE.txt", "fonts/source/Geist-LICENSE.txt"),
 ];
+
+/// Folders in `assets` whose PNG files become QOI files on the disk.
+const PICTURES: [&str; 2] = ["icons", "wallpapers"];
+
+/// What the computer shows after starting.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum First {
+    Desktop,
+    Terminal,
+}
 
 /// Builds everything and puts them on a disk image.
 ///
 /// Images with extra kernel features get their own file name, so a test build
 /// never replaces the normal one.
-pub fn build_image(kernel_features: &[&str]) -> Result<PathBuf> {
+pub fn build_image(kernel_features: &[&str], first: First) -> Result<PathBuf> {
     println!("Building the bootloader, kernel and programs");
     execute(cargo().args([
         "build",
@@ -155,8 +171,15 @@ pub fn build_image(kernel_features: &[&str]) -> Result<PathBuf> {
     }
     execute(&mut kernel)?;
 
-    let contents = contents()?;
-    let name = ["luxe-os"].iter().chain(kernel_features).copied().collect::<Vec<_>>().join("-");
+    let contents = contents(first)?;
+    let first = (first == First::Terminal && kernel_features.is_empty()).then_some("terminal");
+    let name = ["luxe-os"]
+        .iter()
+        .chain(kernel_features)
+        .chain(&first)
+        .copied()
+        .collect::<Vec<_>>()
+        .join("-");
     let path = output()?.join(format!("{name}.img"));
     image::save(&image::create(&contents)?, &path)?;
     let programs: usize = contents.programs.iter().map(|(_, program)| program.len()).sum();
@@ -171,17 +194,32 @@ pub fn build_image(kernel_features: &[&str]) -> Result<PathBuf> {
 }
 
 /// Collects what was built last.
-pub fn contents() -> Result<image::Contents> {
+pub fn contents(first: First) -> Result<image::Contents> {
     let folder = target_folder().join("x86_64-unknown-none/release");
     let programs = PROGRAMS
         .iter()
         .map(|&name| Ok((name, std::fs::read(folder.join(name))?)))
         .collect::<Result<Vec<_>>>()?;
     let assets = root().join("assets");
-    let others = OTHER_FILES
+    let mut others = OTHER_FILES
         .iter()
-        .map(|&(name, source)| Ok((name, std::fs::read(assets.join(source))?)))
+        .map(|&(name, source)| Ok((name.to_string(), std::fs::read(assets.join(source))?)))
         .collect::<Result<Vec<_>>>()?;
+    for folder in PICTURES {
+        let mut paths = std::fs::read_dir(assets.join(folder))?
+            .map(|entry| Ok(entry?.path()))
+            .collect::<Result<Vec<_>>>()?;
+        paths.retain(|path| path.extension().is_some_and(|ending| ending == "png"));
+        paths.sort();
+        for path in paths {
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            others.push((format!("{folder}/{name}.qoi"), pictures::convert(&path)?));
+        }
+    }
+    if first == First::Desktop {
+        // The shell looks for this file.
+        others.push(("start-desktop".into(), b"The desktop opens when Luxe OS starts.\n".to_vec()));
+    }
     Ok(image::Contents {
         bootloader: std::fs::read(
             target_folder().join("x86_64-unknown-uefi/release/luxe-boot.efi"),

@@ -5,7 +5,7 @@ The owner works on Windows. Tagline: "More performance. Less noise."
 
 ## Status
 
-Phases 1 to 6 are complete at version 0.0.6. **Do not start Phase 7 until the
+Phases 1 to 7 are complete at version 0.0.7. **Do not start Phase 8 until the
 owner says so.** The task list for it is in ROADMAP.md.
 
 The owner tests in VirtualBox 7.2 on Windows (Ryzen 7 3700X). After each update,
@@ -84,6 +84,14 @@ allowed pushing finished phases to `main`.
   Forgotten areas leave traces that a full redraw hides.
 - QEMU has no VirtualBox mouse. `kernel/src/drivers/vmmdev.rs` can only be tested
   on the owner's PC.
+- Never keep an `Arc<Thread>` in a `Process`. Threads hold their program, so both
+  would stay forever.
+- Virtual machines can stand still for seconds. Pause them on purpose (SIGSTOP to
+  QEMU) to find races that normal starts never show.
+- The desktop draws glass from a backdrop. In the best quality, everything that
+  changes below a panel makes the whole panel new: see `update_glass`.
+- `/settings/desktop.txt` belongs to the person. Read it again before writing it,
+  because Settings, Files and the desktop all change it.
 - Interrupt handlers must not allocate memory or draw.
 - The `input-test` build copies the screen to the log as lines with `screen:`.
 - Never log typed text outside the `input-test` feature. It is private.
@@ -105,5 +113,7 @@ does not start a download.
 
 Colours are in `graphics/src/color.rs`, the logo artwork in `assets/logo/luxe-os.png`.
 The logo came from the owner. Do not redraw it: `cargo xtask logo` resizes it. The
-type is Geist. Left-aligned layouts, thin rules, small square marks, one purple
-accent. No gradients, pills or decoration without a purpose.
+look is called Luxe Glass. Read DESIGN_SYSTEM.md before any work on something that
+people see, and compare the result with `docs/screenshots/phase-7-*.png`. The owner
+decided on this look with two reference pictures: similar, not exact. Do not redesign
+it. The type is Inter. The kernel's own screens still use Geist.

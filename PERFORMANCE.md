@@ -6,10 +6,42 @@ Only real measurements go in this file, with the setup they came from.
 
 | Target | Goal | Status |
 |---|---|---|
-| Desktop idle memory | below 500 MB, stretch 250 MB | 15.1 MB with one window in QEMU. The desktop is far from complete |
-| Idle CPU use | below 1% | 0.01% with one window in QEMU |
+| Desktop idle memory | below 500 MB, stretch 250 MB | 33 MB at 1920 × 1080 in QEMU, without windows |
+| Idle CPU use | below 1% | 0.01% in QEMU |
 | Base installation | below 3 GB | No installer yet |
 | Boot time | below 5 s on suitable hardware | Not measured on hardware |
+
+## 0.0.7 (31 December 2026)
+
+Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.
+
+| Machine | Firmware | Bootloader | Kernel |
+|---|---|---|---|
+| 512 MB, 2 CPUs, 1280×800, virtio | 1361 ms | 26 ms | 463 ms |
+| 128 MB, 1 CPU, 1024×768, SATA | 1373 ms | 18 ms | 345 ms |
+| 6 GB, 4 CPUs, 1920×1080, NVMe | 903 ms | 19 ms | 678 ms |
+| 512 MB, 2 CPUs, 2880×1800, SATA | 1452 ms | 35 ms | 420 ms |
+
+- Memory in use with the desktop at 1920×1080: 32.5 MB without windows, 37.4 MB with
+  one Terminal. Pictures of the whole screen take 8 MB each, and the desktop holds
+  two of them.
+- Idle desktop: 99.99% of the time asleep, 1 wake-up in two seconds.
+- One picture of the desktop at 1280×800 took 9.4 ms on average and 48 ms at most,
+  over 252 pictures. Most of them were animations. This is software emulation, which
+  is many times slower than a real processor.
+- The drawing code alone, on the processor of the cloud machine without emulation, at
+  1920×1080: glass of the taskbar 1.4 ms, glass of the Start menu 3.8 ms, one step of
+  its movement 4.2 ms, blurring the whole wallpaper 4.2 ms (once at the start).
+- `desktop` has 338 KB, Files 205 KB, Settings 148 KB and Terminal 100 KB.
+
+Reliability:
+
+- 60 starts out of 60 passed all checks: 12 each with 1, 2, 4, 8 and 16 processors.
+  50 more with one processor passed although they were stopped for 1.4 seconds in the
+  middle.
+- Four soak tests with 35,752 random mouse movements, clicks and keys opened 16
+  desktops. No program failed and the kernel reported no error. The last test ran
+  after the memory fix, the others before it.
 
 ## 0.0.6 (31 December 2026)
 

@@ -12,10 +12,10 @@ use alloc::vec::Vec;
 use luxe_graphics::Rect;
 
 /// Height of the title bar and width of the edge, before scaling.
-pub const TITLE: i32 = 36;
+pub const TITLE: i32 = 42;
 pub const EDGE: i32 = 1;
 /// Width of each button in the title bar.
-pub const BUTTON: i32 = 42;
+pub const BUTTON: i32 = 44;
 /// How far around the edge the mouse can grab it.
 const GRAB: i32 = 5;
 /// How much of a window always stays on the screen.
@@ -381,7 +381,7 @@ impl Manager {
                 self.drag = Some(Drag::Move { id, start, offset, moving: true });
             }
             Some(Drag::Resize { id, start, frame, sides }) => {
-                let screen = self.screen;
+                let (scale, screen, keep) = (self.scale, self.screen, KEEP * self.scale);
                 let Some(window) = self.find_mut(id) else { return };
                 let (dx, dy) = (x - start.0, y - start.1);
                 let mut new = frame;
@@ -390,6 +390,9 @@ impl Manager {
                 }
                 if sides.left {
                     new.width = (frame.width - dx).max(window.min.0);
+                    // The title bar must stay in reach, also when most of the
+                    // window is outside of the screen.
+                    new.width = new.width.max(frame.right() - (screen.right() - keep).max(frame.x));
                     new.x = frame.right() - new.width;
                 }
                 if sides.bottom {
@@ -398,6 +401,8 @@ impl Manager {
                 if sides.top {
                     let highest = frame.bottom() - screen.y;
                     new.height = (frame.height - dy).min(highest).max(window.min.1);
+                    let lowest = (screen.bottom() - TITLE * scale).max(frame.y);
+                    new.height = new.height.max(frame.bottom() - lowest);
                     new.y = frame.bottom() - new.height;
                 }
                 window.frame = new;
@@ -490,7 +495,7 @@ mod tests {
         assert!(corners.len() > 8);
         let huge = m.open((5000, 5000), (3000, 100));
         assert_eq!(frame(&m, huge).width, 1000);
-        assert_eq!(m.content(Rect::new(0, 0, 402, 337)), Rect::new(1, 36, 400, 300));
+        assert_eq!(m.content(Rect::new(0, 0, 402, 343)), Rect::new(1, 42, 400, 300));
     }
 
     #[test]
