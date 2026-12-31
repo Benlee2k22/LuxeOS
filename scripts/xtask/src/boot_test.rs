@@ -84,6 +84,7 @@ pub fn run() -> Result<()> {
     check_persistence()?;
     check_power()?;
     check_desktop()?;
+    check_apps()?;
     check_desktop_at_start()?;
 
     // Each kind of fatal error must end in a report with the right reason.
@@ -522,10 +523,11 @@ fn check_desktop() -> Result<()> {
         wait_for_text(log, "(files): Some(Finished(0))")?;
         see(qmp, "the desktop without the window", is_empty_desktop)?;
 
-        // Search finds programs. The third control is the kind of clock.
+        // Search finds programs. The second page is about the clock, and its
+        // first control after the five pages is the kind of clock.
         press(qmp, &["f10", "s", "e", "t", "t", "ret"])?;
-        see(qmp, "Settings", |pixel| pixel(640, 625) == CONTENT && pixel(500, 170) == CARD)?;
-        press(qmp, &["tab", "tab", "tab", "spc", "alt-f4"])?;
+        see(qmp, "Settings", |pixel| pixel(640, 625) == CONTENT && pixel(700, 190) == CARD)?;
+        press(qmp, &["tab", "tab", "spc", "tab", "tab", "tab", "tab", "spc", "alt-f4"])?;
         wait_for_text(log, "(settings): Some(Finished(0))")?;
 
         // The terminal runs commands in a window, and stops them.
@@ -577,6 +579,97 @@ fn check_desktop() -> Result<()> {
     for line in report.log.lines().filter(|line| line.contains("screen: Desktop ")) {
         println!("        {}", line.trim_start_matches("[info] screen: "));
     }
+    Ok(())
+}
+
+/// Works with the programs that come with the desktop, and looks at the files
+/// that this leaves behind.
+fn check_apps() -> Result<()> {
+    const CONTENT: [u8; 3] = [0x09, 0x09, 0x0b];
+    let disk = build_image(&["input-test"], First::Terminal)?;
+    let actions: Actions = |qmp, log| {
+        let mut hand = Hand { x: 640, y: 400 };
+        let open = |qmp: &mut Qmp, name: &str, what: &str| {
+            press(qmp, &["f10"])?;
+            std::thread::sleep(Duration::from_millis(400));
+            type_text(qmp, name)?;
+            press(qmp, &["ret"])?;
+            see(qmp, what, |pixel| pixel(640, 540) != pixel(1270, 790))?;
+            std::thread::sleep(Duration::from_millis(700));
+            Ok::<_, Box<dyn std::error::Error>>(())
+        };
+        type_text(qmp, "desktop\n")?;
+        see(qmp, "the empty desktop", is_empty_desktop)?;
+
+        // Closing asks about a new text, then for a name.
+        open(qmp, "notes", "Notes")?;
+        see(qmp, "an empty note", |pixel| pixel(640, 540) == CONTENT)?;
+        type_text(qmp, "hello apps\nsecond line")?;
+        press(qmp, &["alt-f4", "ret", "ret"])?;
+        wait_for_text(log, "(notes): Some(Finished(0))")?;
+
+        // A result goes from one program to another.
+        open(qmp, "calculator", "Calculator")?;
+        type_text(qmp, "12/5/3")?;
+        press(qmp, &["ret", "ctrl-c", "alt-f4"])?;
+        wait_for_text(log, "(calculator): Some(Finished(0))")?;
+        open(qmp, "notes", "Notes again")?;
+        press(qmp, &["ctrl-v", "ctrl-v", "ctrl-z", "ctrl-s"])?;
+        std::thread::sleep(Duration::from_millis(300));
+        type_text(qmp, "result\n")?;
+        press(qmp, &["alt-f4"])?;
+        see(qmp, "the desktop after Notes", is_empty_desktop)?;
+
+        press(qmp, &["print"])?;
+        std::thread::sleep(Duration::from_secs(2));
+        open(qmp, "photos", "Photos")?;
+        press(qmp, &["down", "ret", "alt-f4"])?;
+        wait_for_text(log, "(photos): Some(Finished(0))")?;
+
+        // Documents comes first. Copy it with everything in it, and move the
+        // original to the bin.
+        open(qmp, "files", "Files")?;
+        press(qmp, &["down", "ctrl-c", "ctrl-v"])?;
+        std::thread::sleep(Duration::from_secs(1));
+        press(qmp, &["up", "up", "up", "delete"])?;
+        std::thread::sleep(Duration::from_millis(500));
+        press(qmp, &["alt-f4"])?;
+        wait_for_text(log, "(files): Some(Finished(0))")?;
+
+        open(qmp, "task", "Task Manager")?;
+        press(qmp, &["alt-f4"])?;
+        wait_for_text(log, "(tasks): Some(Finished(0))")?;
+
+        // Leaving the desktop closes programs first, and one of them asks.
+        open(qmp, "notes", "the last note")?;
+        type_text(qmp, "lost")?;
+        hand.go(qmp, 1150, 400)?;
+        qmp.console("mouse_button 2")?;
+        std::thread::sleep(Duration::from_millis(60));
+        qmp.console("mouse_button 0")?;
+        std::thread::sleep(Duration::from_millis(300));
+        press(qmp, &["up", "ret"])?;
+        std::thread::sleep(Duration::from_millis(500));
+        press(qmp, &["tab", "ret"])?;
+        wait_for_text(log, "screen: Desktop 1280 × 800: ")?;
+
+        for (command, answer) in [
+            ("show \"/Bin/Documents/hello apps.txt\"\n", "screen: second line"),
+            ("show \"/Documents 2/result.txt\"\n", "screen: 0.8"),
+            ("list /Pictures\n", ".png"),
+        ] {
+            type_text(qmp, command)?;
+            wait_for_text(log, answer)?;
+        }
+        Ok(())
+    };
+    let report = boot("apps", &Machine::default(), &disk, READY, actions)?;
+    // The start-up itself makes programs crash, to see that they are stopped.
+    let after = report.log.split_once(READY).map_or("", |(_, after)| after);
+    if after.contains("screen: 0.80.8") || after.contains("Some(Fault") {
+        return Err("apps: something went wrong, see the log".into());
+    }
+    println!("passed: programs of the desktop");
     Ok(())
 }
 

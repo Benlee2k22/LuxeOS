@@ -7,7 +7,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use luxe_graphics::{Backdrop, Bitmap, Rect, Surface, palette};
-use luxe_programs::settings::Quality;
+use luxe_programs::settings::{OWN_WALLPAPER, Quality};
 use luxe_sdk::files;
 use luxe_ui::design::BLUR;
 
@@ -40,18 +40,31 @@ const WALLPAPER: &str = "/system/wallpapers/ribbons.qoi";
 
 /// What is behind everything, and a blurred copy for glass.
 pub struct Wallpaper {
+    /// Whether it is the person's own, and which version of it.
+    origin: (bool, u64),
     picture: Bitmap,
     pub blurred: Backdrop,
 }
 
 impl Wallpaper {
-    pub fn load(screen: Rect) -> Self {
-        let file = files::read(WALLPAPER).unwrap_or_default();
-        let picture = Bitmap::decode(&file).unwrap_or_default();
-        drop(file);
+    /// Which version of the person's own wallpaper there is.
+    fn origin(is_own: bool) -> (bool, u64) {
+        let info = files::info(OWN_WALLPAPER).ok().filter(|_| is_own);
+        (is_own, info.map_or(0, |info| info.modified ^ info.size << 32))
+    }
+
+    pub fn is_outdated(&self, is_own: bool) -> bool {
+        self.origin != Self::origin(is_own)
+    }
+
+    pub fn load(screen: Rect, is_own: bool) -> Self {
+        let read = |path: &str| luxe_pictures::decode(&files::read(path).ok()?).ok();
+        let own = if is_own { read(OWN_WALLPAPER) } else { None };
+        let picture = own.or_else(|| read(WALLPAPER)).unwrap_or_default();
         let picture =
             if picture.width > 0 { picture.covering(screen.width, screen.height) } else { picture };
-        let mut wallpaper = Self { picture, blurred: Backdrop::empty() };
+        let mut wallpaper =
+            Self { origin: Self::origin(is_own), picture, blurred: Backdrop::empty() };
         let mut pixels = vec![0; (screen.width * screen.height) as usize];
         if let Some(mut surface) =
             Surface::new(&mut pixels, screen.width as u32, screen.height as u32)

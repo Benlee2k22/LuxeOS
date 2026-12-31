@@ -44,7 +44,7 @@ pub struct Contents<'a> {
 const CLOCK: i32 = 96;
 
 impl Taskbar {
-    pub fn new(screen: Rect, units: Units, apps: usize) -> Self {
+    pub fn new(screen: Rect, units: Units, apps: &[usize]) -> Self {
         let px = |size| units.px(size);
         let (margin, height) = (px(16), px(76));
         let area = Rect::new(
@@ -61,9 +61,9 @@ impl Taskbar {
         items.push((Item::Search, place(left + px(90), px(56))));
         // The middle does not depend on both sides.
         let step = px(72);
-        let first = area.x + (area.width - step * apps as i32) / 2;
-        for index in 0..apps {
-            let x = first + step * index as i32 + (step - px(62)) / 2;
+        let first = area.x + (area.width - step * apps.len() as i32) / 2;
+        for (place_index, &index) in apps.iter().enumerate() {
+            let x = first + step * place_index as i32 + (step - px(62)) / 2;
             items.push((Item::App(index), place(x, px(62))));
         }
         let clock = area.right() - px(24) - px(CLOCK);

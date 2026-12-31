@@ -44,16 +44,19 @@ message for a damaged kernel. Another saves files, cuts the power, starts again
 from the same disk and looks for them, also from outside with `fsck.fat`. One more
 shuts down and restarts two kinds of machines from the inside. The last uses the
 desktop with a virtual mouse and looks at the pixels, and checks that the normal disk
-starts with it. Logs and screenshots are in `build/`.
+starts with it. Another one writes in Notes, copies a result from Calculator, takes a
+picture of the screen, copies and deletes folders in Files, and then looks for all of
+it in the terminal. Logs and screenshots are in `build/`.
 
 ## Writing a program with a window
 
 Follow [DESIGN_SYSTEM.md](DESIGN_SYSTEM.md). Add the program to `assets/apps.txt` with
 its icon, so that it appears in the taskbar and the Start menu.
 
-`userspace/programs/src/bin/gallery.rs` is the example to copy. Describe the
+`userspace/programs/src/bin/calculator.rs` is the example to copy. Describe the
 window in `view`, change your data in `update`, and Luxe UI draws what is
-different.
+different. If a program needs its own drawing, as Photos does, use `Window` and
+`toolkit.rs`.
 
 ## Writing a program
 

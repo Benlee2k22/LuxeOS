@@ -11,15 +11,21 @@
 
 extern crate alloc;
 
+use alloc::string::String;
+
+use luxe_abi::{Key, Modifiers};
+
 pub mod design;
+pub mod document;
+pub mod editing;
 mod element;
 mod interface;
 mod layout;
 mod scene;
 mod theme;
 
-pub use element::{Element, TextStyle, button, column, row, text};
-pub use interface::{Input, Interface};
+pub use element::{Cell, Element, KeyKind, TextStyle, button, column, row, text};
+pub use interface::{Clipboard, Input, Interface};
 pub use scene::{Fonts, Scene, Shape, Weight};
 pub use theme::Theme;
 
@@ -34,8 +40,33 @@ pub trait App {
     /// Changes the state.
     fn update(&mut self, message: Self::Message);
 
+    /// What a key means that no control wanted.
+    fn key(&self, _key: Key, _modifiers: Modifiers) -> Option<Self::Message> {
+        None
+    }
+
+    /// Text from the clipboard that belongs to no field.
+    fn paste(&self, _text: &str) -> Option<Self::Message> {
+        None
+    }
+
+    /// Text that the last message put on the clipboard.
+    fn take_copy(&mut self) -> Option<String> {
+        None
+    }
+
+    /// A file, folder or program that the last message wants to open.
+    fn take_path(&mut self) -> Option<String> {
+        None
+    }
+
     /// Whether the last message changed settings of the desktop.
     fn changes_desktop(&mut self) -> bool {
+        false
+    }
+
+    /// Whether the last message led to another page, which starts at its top.
+    fn is_new_page(&mut self) -> bool {
         false
     }
 

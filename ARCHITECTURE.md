@@ -37,6 +37,8 @@
 | `sdk/abi/` | `luxe-abi` | Numbers and rules of the system calls |
 | `sdk/` | `luxe-sdk` | What programs are written with |
 | `userspace/programs/` | `luxe-programs` | The programs on the disk |
+| `userspace/calculator/` | `luxe-calculator` | Calculates lines with decimal numbers, no unsafe code |
+| `userspace/pictures/` | `luxe-pictures` | Reads and writes picture files, no unsafe code |
 | `userspace/shell/` | `luxe-shell` | Command lines, editing and completion, no unsafe code |
 | `terminal/` | `luxe-terminal` | Text screen with colours and scrolling, no unsafe code |
 | `graphics/` | `luxe-graphics` | Software drawing, no unsafe code |
@@ -48,8 +50,8 @@
 
 Other folders from the project plan are added when they get real contents.
 
-The kernel uses no third-party crates. The bootloader uses `uefi`, and the build
-tool uses `fontdue` and `png`.
+The kernel uses no third-party crates. The bootloader uses `uefi`, `luxe-pictures`
+uses `miniz_oxide` and `zune-jpeg`, and the build tool uses `fontdue` and `png`.
 
 ## Virtual memory
 
@@ -176,6 +178,16 @@ and `fsck.fat`.
 - **Terminal** starts a second shell and connects it with two pipes.
 - `/system/apps.txt` lists programs with windows. `/settings/desktop.txt` holds the
   settings, `/settings/recent.txt` the files opened last, and `/Bin` deleted files.
+- **The clipboard** belongs to the desktop. Contents travel in shared memory, and only
+  the window that gets the keys can read them.
+- **Opening files.** A program sends a path, and the desktop starts the program for it.
+- **Leaving.** The desktop asks every window to close and waits. A program with
+  something to save can ask its question, or say that it stays.
+- Notes, Photos and Files draw themselves with `toolkit.rs`. Calculator, Task Manager
+  and Settings use Luxe UI. `ui/src/document.rs` holds the text of Notes: lines, undo
+  and searching, without anything about windows.
+- `/settings/bin.txt` remembers where the files in the bin came from, and
+  `/settings/wallpaper.png` is the person's own wallpaper.
 - Pictures are PNG files in `assets`. The build tool turns them into QOI files, which
   are easy to read.
 

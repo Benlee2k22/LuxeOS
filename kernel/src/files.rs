@@ -310,7 +310,8 @@ pub fn start(disks: Vec<Disk>) -> core::result::Result<(), &'static str> {
     let cache = (memory::usage().free / 16).clamp(1 << 20, 32 << 20) as usize;
     let mut system = None;
     for disk in disks {
-        let mut shared = SharedDisk(Arc::new(Mutex::new(Cache::new(disk.device, cache))));
+        let mut shared =
+            SharedDisk(Arc::new(Mutex::new(Cache::new(drivers::counted(disk.device), cache))));
         let partitions = match gpt::read(&mut shared) {
             Ok(Some(partitions)) => partitions,
             Ok(None) => continue,

@@ -10,6 +10,26 @@ pub enum TextStyle {
     Quiet,
 }
 
+/// A piece of a row in a list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cell {
+    pub text: String,
+    /// Before scaling. The cell with 0 takes the rest.
+    pub width: i32,
+    /// Numbers stand at the right.
+    pub right: bool,
+    pub quiet: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyKind {
+    Normal,
+    /// Less important, such as brackets.
+    Quiet,
+    /// The one that finishes the work.
+    Main,
+}
+
 /// A piece of an interface. `M` is what the program receives.
 pub enum Element<M> {
     Text {
@@ -49,6 +69,29 @@ pub enum Element<M> {
         value: i32,
         max: i32,
     },
+    /// A row of a list, as wide as there is room. Without a message it is the
+    /// titles above it.
+    Item {
+        cells: Vec<Cell>,
+        selected: bool,
+        message: Option<M>,
+    },
+    /// A large key, as on a calculator. Fills its place.
+    Key {
+        label: String,
+        kind: KeyKind,
+        message: M,
+    },
+    /// Large text at the right, made smaller until it fits.
+    Number {
+        text: String,
+        size: u16,
+        quiet: bool,
+    },
+    /// Values from 0 to 1000 over time, the newest at the right.
+    Graph {
+        values: Vec<i32>,
+    },
     /// A thin line between parts.
     Line,
     /// An empty place of this size.
@@ -66,6 +109,11 @@ pub enum Element<M> {
     },
     /// Takes all the room that is left in a row.
     Wide(Box<Element<M>>),
+    /// Takes a share of the height that is left in a column.
+    Tall(Box<Element<M>>),
+    /// Takes a share of the height as well and shows a part of something longer.
+    /// There can be one in a window.
+    Scroll(Box<Element<M>>),
     /// Stands out from the background.
     Card(Box<Element<M>>),
 }
@@ -87,13 +135,19 @@ pub fn column<M>(children: impl Into<Vec<Element<M>>>) -> Element<M> {
 }
 
 impl<M> Element<M> {
+    /// Whether it takes a share of the height that is left in a column.
+    pub(crate) fn is_tall(&self) -> bool {
+        matches!(self, Self::Fill | Self::Tall(_) | Self::Scroll(_))
+    }
+
     /// Whether mouse and keyboard can do something with it.
     pub(crate) fn is_control(&self) -> bool {
         match self {
-            Self::Button { message, .. } => message.is_some(),
+            Self::Button { message, .. } | Self::Item { message, .. } => message.is_some(),
             Self::Toggle { .. }
             | Self::Choice { .. }
             | Self::Slider { .. }
+            | Self::Key { .. }
             | Self::Field { .. } => true,
             _ => false,
         }
@@ -106,6 +160,12 @@ impl<M> Element<M> {
             Self::Slider { .. }
                 | Self::Field { .. }
                 | Self::Progress { .. }
+                | Self::Item { .. }
+                | Self::Key { .. }
+                | Self::Number { .. }
+                | Self::Graph { .. }
+                | Self::Scroll(_)
+                | Self::Tall(_)
                 | Self::Fill
                 | Self::Wide(_)
                 | Self::Card(_)

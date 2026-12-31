@@ -6,10 +6,41 @@ Only real measurements go in this file, with the setup they came from.
 
 | Target | Goal | Status |
 |---|---|---|
-| Desktop idle memory | below 500 MB, stretch 250 MB | 33 MB at 1920 × 1080 in QEMU, without windows |
+| Desktop idle memory | below 500 MB, stretch 250 MB | 33 MB at 1920 × 1080 in QEMU, without windows (0.0.7) |
 | Idle CPU use | below 1% | 0.01% in QEMU |
 | Base installation | below 3 GB | No installer yet |
 | Boot time | below 5 s on suitable hardware | Not measured on hardware |
+
+## 0.0.8 (31 December 2026)
+
+Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.
+
+| Machine | Firmware | Bootloader | Kernel |
+|---|---|---|---|
+| 512 MB, 2 CPUs, 1280×800, virtio | 1339 ms | 25 ms | 425 ms |
+| 128 MB, 1 CPU, 1024×768, SATA | 1372 ms | 18 ms | 371 ms |
+| 6 GB, 4 CPUs, 1920×1080, NVMe | 1425 ms | 34 ms | 926 ms |
+| 512 MB, 2 CPUs, 2880×1800, SATA | 1420 ms | 34 ms | 434 ms |
+
+- Memory in use at 1920×1080, as the Task Manager shows it: 38.3 MB with only its own
+  window, 44.4 MB together with Notes and Calculator.
+- The Task Manager showed 0.2 to 0.4% processor use while it was the only thing that
+  changed.
+- One picture of the desktop at 1280×800 took 9.4 ms on average and 43 ms at most, over
+  258 pictures, most of them animations.
+- `desktop` has 733 KB, Photos 593 KB, Files 291 KB, Notes 227 KB, Task Manager 213 KB,
+  Settings 203 KB and Calculator 187 KB. The first two contain the code for picture files.
+
+Reliability:
+
+- 60 starts out of 60 passed all checks: 12 each with 1, 2, 4, 8 and 16 processors. 25
+  more with one processor passed although they were stopped in the middle.
+- Three soak tests with 11,106 random mouse movements, clicks and keys opened and closed
+  all programs. None of them failed.
+- 22 desktops in a row, each with six programs: memory in the terminal rose from 11.2 to
+  16.7 MB while files were copied, and then stayed there. That is the disk cache, which
+  has a limit.
+- 12 more power cuts while programs changed files. `fsck.fat` found no damage.
 
 ## 0.0.7 (31 December 2026)
 

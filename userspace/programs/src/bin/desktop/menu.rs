@@ -23,6 +23,7 @@ pub enum Choice {
     Show(WindowId),
     Close(WindowId),
     Lock,
+    Screenshot,
     /// Goes back to the terminal without a desktop.
     Leave,
     Restart,

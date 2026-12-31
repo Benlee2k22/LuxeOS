@@ -4,12 +4,11 @@ use alloc::format;
 use alloc::string::String;
 
 use luxe_graphics::{Rect, Surface, palette};
-use luxe_programs::settings::{App, Shortcut};
+use luxe_programs::settings::{App, Shortcut, file_icon};
 use luxe_ui::design::{self, HOVER, SELECTED};
 use luxe_ui::{Fonts, Weight};
 
 use crate::look::{Icons, Units};
-use crate::start::file_icon;
 
 /// The grid of the desktop.
 pub struct Grid {
@@ -111,8 +110,9 @@ pub fn describe(shortcut: &Shortcut, apps: &[App]) -> (String, String) {
         "computer" => ("computer".into(), "This PC".into()),
         "bin" => ("bin".into(), "Bin".into()),
         path if path.starts_with('/') => {
+            let is_folder = luxe_sdk::files::info(path).is_ok_and(|info| info.is_folder());
             let name = path.rsplit('/').next().unwrap_or(path);
-            (file_icon(name).into(), name.into())
+            (if is_folder { "files" } else { file_icon(name) }.into(), name.into())
         }
         program => match apps.iter().find(|app| app.program == program) {
             Some(app) => (app.icon.clone(), app.name.clone()),
@@ -121,12 +121,13 @@ pub fn describe(shortcut: &Shortcut, apps: &[App]) -> (String, String) {
     }
 }
 
-/// The program and its arguments that open a shortcut.
-pub fn command(target: &str) -> (String, String) {
-    match target {
+/// The program and its arguments that open a shortcut, unless it is a file.
+pub fn command(target: &str) -> Option<(String, String)> {
+    Some(match target {
         "computer" => ("files".into(), "computer".into()),
         "bin" => ("files".into(), format!("\"{}\"", luxe_programs::settings::BIN)),
-        path if path.starts_with('/') => ("files".into(), format!("\"{path}\"")),
+        // The desktop finds the program for files.
+        path if path.starts_with('/') => return None,
         program => (program.into(), String::new()),
-    }
+    })
 }

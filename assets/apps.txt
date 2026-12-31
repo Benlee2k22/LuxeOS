@@ -1,5 +1,9 @@
-files files Files
-terminal terminal Terminal
++files files Files
++terminal terminal Terminal
++notes notes Notes
++photos photos Photos
+calculator calculator Calculator
+tasks tasks Task Manager
++settings settings Settings
 sketch sketch Sketch
 gallery controls Controls
-settings settings Settings

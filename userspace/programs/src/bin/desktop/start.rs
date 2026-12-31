@@ -5,7 +5,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use luxe_graphics::{Color, Rect, Shadow, Surface, palette};
-use luxe_programs::settings::{App, ago, recent};
+use luxe_programs::settings::{App, ago, file_icon, recent};
 use luxe_ui::design::{self, HOVER, SELECTED, radius, space};
 use luxe_ui::{Fonts, Weight};
 
@@ -41,12 +41,6 @@ pub struct Start {
 const MOST_FILES: usize = 3000;
 /// Programs on the first page.
 const PINNED: usize = 8;
-
-/// The icon for a file.
-pub fn file_icon(name: &str) -> &'static str {
-    let text = [".txt", ".md", ".log", ".toml", ".rs"];
-    if text.iter().any(|ending| name.to_lowercase().ends_with(ending)) { "text" } else { "file" }
-}
 
 fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)

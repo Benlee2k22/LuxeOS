@@ -12,7 +12,7 @@ pub mod vmmdev;
 use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use luxe_block::{BlockDevice, DiskError};
 use luxe_pci::{ConfigSpace, Device};
@@ -27,6 +27,38 @@ use crate::{kinfo, kwarn, timer};
 pub struct Disk {
     pub kind: &'static str,
     pub device: Box<dyn BlockDevice + Send>,
+}
+
+/// Bytes that were read and written since the start.
+static READ: AtomicU64 = AtomicU64::new(0);
+static WRITTEN: AtomicU64 = AtomicU64::new(0);
+
+pub fn transferred() -> (u64, u64) {
+    (READ.load(Ordering::Relaxed), WRITTEN.load(Ordering::Relaxed))
+}
+
+struct Counted(Box<dyn BlockDevice + Send>);
+
+/// The same disk, with everything counted that goes through it.
+pub fn counted(device: Box<dyn BlockDevice + Send>) -> Box<dyn BlockDevice + Send> {
+    Box::new(Counted(device))
+}
+
+impl BlockDevice for Counted {
+    fn sectors(&self) -> u64 {
+        self.0.sectors()
+    }
+    fn read(&mut self, first: u64, into: &mut [u8]) -> Result<(), DiskError> {
+        READ.fetch_add(into.len() as u64, Ordering::Relaxed);
+        self.0.read(first, into)
+    }
+    fn write(&mut self, first: u64, from: &[u8]) -> Result<(), DiskError> {
+        WRITTEN.fetch_add(from.len() as u64, Ordering::Relaxed);
+        self.0.write(first, from)
+    }
+    fn flush(&mut self) -> Result<(), DiskError> {
+        self.0.flush()
+    }
 }
 
 /// Starts the driver for the mouse of a virtual machine, if there is one that

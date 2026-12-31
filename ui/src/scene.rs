@@ -1,3 +1,4 @@
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -54,6 +55,18 @@ pub enum Shape {
         color: Color,
         text: String,
     },
+    /// Bars that show values from 0 to 1000, filled below.
+    Graph {
+        area: Rect,
+        values: Vec<i32>,
+        line: i32,
+        color: Color,
+    },
+    /// Only the part inside of an area.
+    Clipped {
+        clip: Rect,
+        shape: Box<Shape>,
+    },
     /// Text that is moved to the left inside of `area`, for fields.
     Typed {
         area: Rect,
@@ -68,7 +81,8 @@ pub enum Shape {
 impl Shape {
     fn bounds(&self) -> Rect {
         match self {
-            Self::Box { area, .. } | Self::Outline { area, .. } => *area,
+            Self::Box { area, .. } | Self::Outline { area, .. } | Self::Graph { area, .. } => *area,
+            Self::Clipped { clip, shape } => shape.bounds().intersect(*clip),
             // Letters can reach a little beyond their place.
             Self::Text { area, size, .. } => area.inset(-i32::from(*size) / 4),
             Self::Typed { area, .. } => *area,
@@ -93,6 +107,15 @@ impl Shape {
                     surface.write((face, *size), (x, *baseline), *color, "…");
                 }
             }
+            Self::Graph { area, values, line, color } => {
+                draw_graph(surface, *area, values, *line, *color);
+            }
+            Self::Clipped { clip, shape } => {
+                let old = surface.clip();
+                surface.set_clip(old.intersect(*clip));
+                shape.draw(surface, fonts);
+                surface.set_clip(old);
+            }
             Self::Typed { area, x, baseline, size, color, text } => {
                 let clip = surface.clip();
                 surface.set_clip(clip.intersect(*area));
@@ -100,6 +123,33 @@ impl Shape {
                 surface.set_clip(clip);
             }
         }
+    }
+}
+
+/// Draws a line through values, with a soft area below. Negative values are
+/// missing.
+fn draw_graph(surface: &mut Surface, area: Rect, values: &[i32], line: i32, color: Color) {
+    let steps = (values.len() as i32 - 1).max(1);
+    let height = |index: i32| {
+        let value = values.get(index as usize).copied().unwrap_or(0).clamp(0, 1000);
+        (area.height - line) * value / 1000
+    };
+    let mut before = None;
+    for x in 0..area.width {
+        // Between two values, the line is straight.
+        let at = i64::from(x) * i64::from(steps) * 256 / i64::from((area.width - 1).max(1));
+        let (index, part) = ((at / 256) as i32, (at % 256) as i32);
+        let next = (index + 1).min(steps);
+        if values.get(index as usize).is_none_or(|value| *value < 0) {
+            continue;
+        }
+        let level = height(index) + (height(next) - height(index)) * part / 256;
+        let top = area.bottom() - line - level;
+        surface.tint(Rect::new(area.x + x, top, 1, area.bottom() - top), color, 46);
+        let from = before.unwrap_or(top);
+        let (high, low) = (top.min(from), top.max(from));
+        surface.fill(Rect::new(area.x + x, high, 1, low - high + line), color);
+        before = Some(top);
     }
 }
 

@@ -1,12 +1,14 @@
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use luxe_abi::{Key, Modifiers};
 use luxe_graphics::{Color, Rect};
 
-use crate::design::radius;
-use crate::element::Element;
-use crate::layout::{LABEL_SIZE, Layout, Placed, TOGGLE, font_of};
+use crate::design::{self, radius};
+use crate::editing::{Cursor, Edited};
+use crate::element::{Element, KeyKind};
+use crate::layout::{LABEL_SIZE, Layout, Placed, Scrolling, TOGGLE, font_of};
 use crate::scene::{Fonts, Scene, Shape, Weight};
 use crate::{TextStyle, Theme};
 
@@ -18,8 +20,18 @@ pub enum Input {
     Press(i32, i32),
     Release(i32, i32),
     Key(Key, Modifiers),
+    /// Steps downwards.
+    Wheel(i32),
     /// The window became active or stopped being it.
     Active(bool),
+}
+
+/// What a field wants from the clipboard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Clipboard {
+    Copy(String),
+    /// [`Interface::paste`] has to follow.
+    Paste,
 }
 
 /// What Luxe UI remembers between two descriptions of a window: where the mouse
@@ -35,25 +47,20 @@ pub struct Interface {
     focus: Option<usize>,
     /// The focus came from the keyboard, so it has to be visible.
     shows_focus: bool,
-    /// Place of the cursor in the focused field, in characters.
-    cursor: usize,
+    /// Cursor and selection in the focused field.
+    cursor: Cursor,
     /// How far the text in the focused field is moved to the left.
     moved: i32,
+    /// How far the scrolling part is moved.
+    scrolled: i32,
+    scrolling: Option<Scrolling>,
+    /// The mouse holds the bar at this distance from its top.
+    held_bar: Option<i32>,
+    clipboard: Option<Clipboard>,
 }
 
 const RADIUS: i32 = radius::CONTROL;
 const FIELD_PADDING: i32 = 10;
-
-fn place_everything<'a, M>(
-    root: &'a Element<M>,
-    size: (i32, i32),
-    scale: i32,
-    fonts: &mut Fonts,
-) -> Vec<Placed<'a, M>> {
-    let mut layout = Layout { placed: Vec::new(), fonts, scale };
-    layout.place(root, Rect::new(0, 0, size.0, size.1));
-    layout.placed
-}
 
 /// The value of a slider for a place of the mouse.
 fn slider_value(area: Rect, scale: i32, max: i32, x: i32) -> i32 {
@@ -74,17 +81,94 @@ impl Interface {
             held: None,
             focus: None,
             shows_focus: false,
-            cursor: 0,
+            cursor: Cursor::default(),
             moved: 0,
+            scrolled: 0,
+            scrolling: None,
+            held_bar: None,
+            clipboard: None,
         }
     }
 
+    /// Finds a place for everything.
+    fn place<'a, M>(&mut self, root: &'a Element<M>, fonts: &mut Fonts) -> Vec<Placed<'a, M>> {
+        let (scale, scrolled) = (self.scale, self.scrolled);
+        let mut layout =
+            Layout { placed: Vec::new(), fonts, scale, scrolled, scrolling: None, clip: None };
+        layout.place(root, Rect::new(0, 0, self.size.0, self.size.1));
+        self.scrolled = layout.scrolled;
+        self.scrolling = layout.scrolling;
+        layout.placed
+    }
+
+    /// Goes back to the start of the scrolling part, for a new page.
+    pub fn scroll_to_start(&mut self) {
+        self.scrolled = 0;
+    }
+
+    /// What the last input wants from the clipboard.
+    pub fn take_clipboard(&mut self) -> Option<Clipboard> {
+        self.clipboard.take()
+    }
+
+    /// Puts text into the focused field. Line ends become spaces.
+    pub fn paste<M: Clone>(
+        &mut self,
+        root: &Element<M>,
+        new: &str,
+        fonts: &mut Fonts,
+    ) -> Option<M> {
+        let placed = self.place(root, fonts);
+        let focused = placed.iter().filter(|p| p.element.is_control()).nth(self.focus?)?;
+        let Element::Field { text, message, .. } = focused.element else { return None };
+        let new: String = new.trim_end().chars().map(|c| if c < ' ' { ' ' } else { c }).collect();
+        let mut text = text.clone();
+        self.cursor.fit(&text);
+        self.cursor.insert(&mut text, &new);
+        Some(message(text))
+    }
+
+    /// The bar of the scrolling part and its handle.
+    fn scrollbar(&self) -> Option<Rect> {
+        let Scrolling { area, length } = self.scrolling?;
+        let s = self.scale;
+        let place = Rect::new(area.right() - 5 * s, area.y, 4 * s, area.height);
+        design::scrollbar(place, area.height, length, self.scrolled)
+    }
+
+    /// Moves the scrolling part so that its handle is at this height.
+    fn drag_bar(&mut self, y: i32, held: i32) {
+        if let (Some(Scrolling { area, length }), Some(bar)) = (self.scrolling, self.scrollbar()) {
+            let room = i64::from((area.height - bar.height).max(1));
+            let at = i64::from(y - held - area.y).clamp(0, room);
+            self.scrolled = (at * i64::from(length - area.height) / room) as i32;
+        }
+    }
+
+    /// Moves the scrolling part until a control is visible.
+    fn reveal(&mut self, area: Rect) {
+        if let Some(scrolling) = self.scrolling {
+            let edge = 8 * self.scale;
+            let below = (area.bottom() + edge - scrolling.area.bottom()).max(0);
+            let above = (scrolling.area.y + edge - area.y).max(0);
+            self.scrolled += below - above;
+        }
+    }
+
+    /// Whether a field gets the keys.
+    pub fn is_typing<M>(&mut self, root: &Element<M>, fonts: &mut Fonts) -> bool {
+        let Some(focus) = self.focus else { return false };
+        let placed = self.place(root, fonts);
+        let focused = placed.iter().filter(|p| p.element.is_control()).nth(focus);
+        focused.is_some_and(|p| matches!(p.element, Element::Field { .. }))
+    }
+
     /// Whether the mouse is over a field, where the pointer has another shape.
-    pub fn is_over_text<M>(&self, root: &Element<M>, fonts: &mut Fonts) -> bool {
+    pub fn is_over_text<M>(&mut self, root: &Element<M>, fonts: &mut Fonts) -> bool {
         let Some((x, y)) = self.pointer else { return false };
-        place_everything(root, self.size, self.scale, fonts)
+        self.place(root, fonts)
             .iter()
-            .any(|p| p.area.contains(x, y) && matches!(p.element, Element::Field { .. }))
+            .any(|p| p.is_at(x, y) && matches!(p.element, Element::Field { .. }))
     }
 
     /// Finds out what an input means. Returns a message for the program, if any.
@@ -94,15 +178,19 @@ impl Interface {
         input: Input,
         fonts: &mut Fonts,
     ) -> Option<M> {
-        let placed = place_everything(root, self.size, self.scale, fonts);
+        let placed = self.place(root, fonts);
         let controls: Vec<&Placed<M>> = placed.iter().filter(|p| p.element.is_control()).collect();
         // The program may have removed controls since the last input.
         self.held = self.held.filter(|&index| index < controls.len());
         self.focus = self.focus.filter(|&index| index < controls.len());
-        let find = |x: i32, y: i32| controls.iter().position(|p| p.area.contains(x, y));
+        let find = |x: i32, y: i32| controls.iter().position(|p| p.is_at(x, y));
         match input {
             Input::Move(x, y) => {
                 self.pointer = Some((x, y));
+                if let Some(held) = self.held_bar {
+                    self.drag_bar(y, held);
+                    return None;
+                }
                 let held = controls.get(self.held?)?;
                 match held.element {
                     Element::Slider { max, message, value } => {
@@ -110,7 +198,8 @@ impl Interface {
                         (new != *value).then(|| message(new))
                     }
                     Element::Field { text, .. } => {
-                        self.cursor = self.cursor_at(held.area, text, x, fonts);
+                        let at = self.cursor_at(held.area, text, x, fonts);
+                        self.cursor.move_to(at, true);
                         None
                     }
                     _ => None,
@@ -124,8 +213,22 @@ impl Interface {
                 self.active = active;
                 None
             }
+            Input::Wheel(steps) => {
+                if self.scrolling.is_some() {
+                    // `place` keeps it inside of the limits.
+                    self.scrolled += steps * 60 * self.scale;
+                }
+                None
+            }
             Input::Press(x, y) => {
                 self.pointer = Some((x, y));
+                if let Some(bar) = self.scrollbar().filter(|bar| {
+                    let area = bar.inset(-4 * self.scale);
+                    (area.x..area.right()).contains(&x) && (area.y..area.bottom()).contains(&y)
+                }) {
+                    self.held_bar = Some(y - bar.y);
+                    return None;
+                }
                 self.held = find(x, y);
                 self.shows_focus = false;
                 if self.focus != self.held {
@@ -133,13 +236,18 @@ impl Interface {
                 }
                 self.focus = self.held;
                 let held = controls.get(self.held?)?;
+                if matches!(held.element, Element::Key { .. }) {
+                    // Enter must not press the last key of a calculator again.
+                    self.focus = None;
+                }
                 match held.element {
                     Element::Slider { max, message, value } => {
                         let new = slider_value(held.area, self.scale, *max, x);
                         (new != *value).then(|| message(new))
                     }
                     Element::Field { text, .. } => {
-                        self.cursor = self.cursor_at(held.area, text, x, fonts);
+                        let at = self.cursor_at(held.area, text, x, fonts);
+                        self.cursor = Cursor::new(at);
                         None
                     }
                     _ => None,
@@ -147,14 +255,21 @@ impl Interface {
             }
             Input::Release(x, y) => {
                 self.pointer = Some((x, y));
+                if self.held_bar.take().is_some() {
+                    return None;
+                }
                 let held = self.held.take()?;
                 if find(x, y) != Some(held) {
                     return None;
                 }
                 let control = controls[held];
                 match control.element {
-                    Element::Button { message, .. } => message.clone(),
-                    Element::Toggle { message, .. } => Some(message.clone()),
+                    Element::Button { message, .. } | Element::Item { message, .. } => {
+                        message.clone()
+                    }
+                    Element::Toggle { message, .. } | Element::Key { message, .. } => {
+                        Some(message.clone())
+                    }
                     Element::Choice { options, chosen, message } => {
                         let one = (control.area.width / options.len().max(1) as i32).max(1);
                         let index = ((x - control.area.x) / one) as usize;
@@ -167,10 +282,20 @@ impl Interface {
             Input::Key(key, modifiers) => {
                 if key == Key::Tab {
                     self.move_focus(&controls, modifiers.shift);
+                    if let Some(control) = self.focus.map(|index| controls[index])
+                        && control.clip.is_some()
+                    {
+                        self.reveal(control.area);
+                    }
+                    return None;
+                }
+                if let (Some(scrolling), Key::PageUp | Key::PageDown) = (self.scrolling, key) {
+                    let page = scrolling.area.height * 9 / 10;
+                    self.scrolled += if key == Key::PageDown { page } else { -page };
                     return None;
                 }
                 let control = controls.get(self.focus?)?;
-                self.use_key(control.element, key)
+                self.use_key(control.element, key, modifiers)
             }
         }
     }
@@ -189,11 +314,16 @@ impl Interface {
         self.shows_focus = true;
         self.moved = 0;
         if let Some(Element::Field { text, .. }) = self.focus.map(|index| controls[index].element) {
-            self.cursor = text.chars().count();
+            self.cursor = Cursor::all(text);
         }
     }
 
-    fn use_key<M: Clone>(&mut self, element: &Element<M>, key: Key) -> Option<M> {
+    fn use_key<M: Clone>(
+        &mut self,
+        element: &Element<M>,
+        key: Key,
+        modifiers: Modifiers,
+    ) -> Option<M> {
         let is_press = matches!(key, Key::Enter | Key::Character(' '));
         let step = match key {
             Key::Left | Key::Down => -1,
@@ -201,8 +331,12 @@ impl Interface {
             _ => 0,
         };
         match element {
-            Element::Button { message, .. } if is_press => message.clone(),
-            Element::Toggle { message, .. } if is_press => Some(message.clone()),
+            Element::Button { message, .. } | Element::Item { message, .. } if is_press => {
+                message.clone()
+            }
+            Element::Toggle { message, .. } | Element::Key { message, .. } if is_press => {
+                Some(message.clone())
+            }
             Element::Choice { options, chosen, message } if step != 0 => {
                 let last = options.len().saturating_sub(1);
                 let index = chosen.saturating_add_signed(step).min(last);
@@ -217,27 +351,23 @@ impl Interface {
                 (new != *value).then(|| message(new))
             }
             Element::Field { text, message, .. } => {
-                let mut characters: Vec<char> = text.chars().collect();
-                self.cursor = self.cursor.min(characters.len());
-                match key {
-                    Key::Character(c) => {
-                        characters.insert(self.cursor, c);
-                        self.cursor += 1;
-                    }
-                    Key::Backspace if self.cursor > 0 => {
-                        self.cursor -= 1;
-                        characters.remove(self.cursor);
-                    }
-                    Key::Delete if self.cursor < characters.len() => {
-                        characters.remove(self.cursor);
-                    }
-                    Key::Left => self.cursor = self.cursor.saturating_sub(1),
-                    Key::Right => self.cursor = (self.cursor + 1).min(characters.len()),
-                    Key::Home => self.cursor = 0,
-                    Key::End => self.cursor = characters.len(),
-                    _ => return None,
+                let mut new = text.clone();
+                // A field has one line, so more keys lead to its ends.
+                let ends = match key {
+                    Key::Home | Key::Up => Some(0),
+                    Key::End | Key::Down => Some(new.len()),
+                    _ => None,
+                };
+                if let Some(at) = ends {
+                    self.cursor.move_to(at, modifiers.shift);
+                    return None;
                 }
-                let new: String = characters.into_iter().collect();
+                match self.cursor.key(&mut new, key, modifiers) {
+                    Edited::Changed => {}
+                    Edited::Copy { text, .. } => self.clipboard = Some(Clipboard::Copy(text)),
+                    Edited::Paste => self.clipboard = Some(Clipboard::Paste),
+                    Edited::Moved | Edited::Nothing => {}
+                }
                 (new != *text).then(|| message(new))
             }
             _ => None,
@@ -249,16 +379,17 @@ impl Interface {
         let size = LABEL_SIZE * self.scale as u16;
         let target = x - area.x - FIELD_PADDING * self.scale + self.moved;
         let mut best = (target.abs(), 0);
-        for (index, (at, c)) in text.char_indices().enumerate() {
-            let width = fonts.regular.measure(&text[..at + c.len_utf8()], size);
-            best = best.min(((target - width).abs(), index + 1));
+        for (at, c) in text.char_indices() {
+            let end = at + c.len_utf8();
+            let width = fonts.regular.measure(&text[..end], size);
+            best = best.min(((target - width).abs(), end));
         }
         best.1
     }
 
     /// Makes the picture of the window.
     pub fn picture<M>(&mut self, root: &Element<M>, fonts: &mut Fonts) -> Scene {
-        let placed = place_everything(root, self.size, self.scale, fonts);
+        let placed = self.place(root, fonts);
         let mut scene =
             Scene { size: self.size, background: Some(self.theme.background), shapes: Vec::new() };
         let mut index = 0;
@@ -267,13 +398,32 @@ impl Interface {
                 index += 1;
                 index - 1
             });
-            let over = self.pointer.is_some_and(|(x, y)| item.area.contains(x, y));
+            if item.clip.is_some_and(|clip| clip.intersect(item.area).is_empty()) {
+                continue;
+            }
+            let over = self.pointer.is_some_and(|(x, y)| item.is_at(x, y));
             let state = State {
                 over: control.is_some() && over && (self.held.is_none() || self.held == control),
                 held: control.is_some() && self.held == control,
                 focused: control.is_some() && self.focus == control && self.active,
             };
-            self.draw(item, state, fonts, &mut scene.shapes);
+            match item.clip {
+                None => self.draw(item, state, fonts, &mut scene.shapes),
+                Some(clip) => {
+                    let mut shapes = Vec::new();
+                    self.draw(item, state, fonts, &mut shapes);
+                    // The mark for the focus is a little larger than its control.
+                    let clip = Rect { x: clip.x - 6, width: clip.width + 12, ..clip };
+                    let clipped = shapes
+                        .into_iter()
+                        .map(|shape| Shape::Clipped { clip, shape: Box::new(shape) });
+                    scene.shapes.extend(clipped);
+                }
+            }
+        }
+        if let Some(area) = self.scrollbar() {
+            let color = if self.held_bar.is_some() { self.theme.quiet } else { self.theme.raised };
+            scene.shapes.push(Shape::Box { area, radius: 2 * self.scale, color });
         }
         scene
     }
@@ -405,10 +555,8 @@ impl Interface {
                 let mut x = inside.x;
                 let mut caret = None;
                 if state.focused {
-                    let characters = text.chars().count();
-                    self.cursor = self.cursor.min(characters);
-                    let end = text.char_indices().nth(self.cursor).map_or(text.len(), |(at, _)| at);
-                    let place = fonts.regular.measure(&text[..end], size);
+                    self.cursor.fit(text);
+                    let place = fonts.regular.measure(&text[..self.cursor.at], size);
                     // Keep the cursor in view.
                     let furthest = (fonts.regular.measure(text, size) + s - inside.width).max(0);
                     self.moved =
@@ -418,6 +566,19 @@ impl Interface {
                     let edge =
                         Shape::Outline { area, radius: RADIUS * s, width: s, color: theme.accent };
                     shapes.push(edge);
+                    if self.cursor.has_selection() {
+                        let range = self.cursor.range();
+                        let start = x + fonts.regular.measure(&text[..range.start], size);
+                        let end = x + fonts.regular.measure(&text[..range.end], size);
+                        let height = area.height - 12 * s;
+                        let area = Rect::new(start, area.y + 6 * s, end - start, height);
+                        let color = design::SELECTION;
+                        shapes.push(Shape::Box {
+                            area: area.intersect(inside),
+                            radius: 3 * s,
+                            color,
+                        });
+                    }
                 }
                 let (text, color) =
                     if text.is_empty() { (hint, theme.quiet) } else { (text, theme.text) };
@@ -436,6 +597,80 @@ impl Interface {
                 }
                 return;
             }
+            Element::Item { cells, selected, .. } => {
+                if *selected || state.over {
+                    fill(area, RADIUS, if *selected { design::SELECTION } else { theme.surface });
+                }
+                let gap = 12 * s;
+                let inside = Rect { x: area.x + gap, width: area.width - 2 * gap, ..area };
+                let fixed: i32 = cells.iter().map(|cell| cell.width * s).sum();
+                let rest = inside.width - fixed - gap * (cells.len() as i32 - 1).max(0);
+                let mut x = inside.x;
+                for cell in cells {
+                    let room = if cell.width == 0 { rest.max(0) } else { cell.width * s };
+                    let weight = if cell.quiet { Weight::Regular } else { Weight::Medium };
+                    let color = if cell.quiet { theme.quiet } else { theme.text };
+                    let mut place = Rect { x, width: room, ..area };
+                    if cell.right {
+                        let size = LABEL_SIZE * s as u16;
+                        let wide = fonts.face(weight).measure(&cell.text, size).min(room);
+                        (place.x, place.width) = (x + room - wide, wide);
+                    }
+                    shapes.push(label(place, weight, color, &cell.text));
+                    x += room + gap;
+                }
+            }
+            Element::Key { label: name, kind, .. } => {
+                let color = match (kind, state.held, state.over) {
+                    (KeyKind::Main, false, false) => theme.accent,
+                    (KeyKind::Main, ..) => theme.accent_soft,
+                    (KeyKind::Normal, false, false) => theme.surface,
+                    (KeyKind::Quiet, false, false) => theme.card,
+                    (_, false, true) => theme.raised,
+                    (_, true, _) => theme.line,
+                };
+                fill(area, radius::CARD, color);
+                let size = 19;
+                let face = fonts.face(Weight::Medium);
+                let width = face.measure(name, size * s as u16);
+                shapes.push(Shape::Text {
+                    area: Rect { x: area.x + (area.width - width) / 2, width, ..area },
+                    baseline: baseline(area, size),
+                    size: size * s as u16,
+                    weight: Weight::Medium,
+                    color: if *kind == KeyKind::Main { theme.on_accent } else { theme.text },
+                    text: name.clone(),
+                });
+            }
+            Element::Number { text, size, quiet } => {
+                let weight = if *size > 30 { Weight::Light } else { Weight::Regular };
+                let mut used = *size;
+                while used > 13 && fonts.face(weight).measure(text, used * s as u16) > area.width {
+                    used -= 1;
+                }
+                let width = fonts.face(weight).measure(text, used * s as u16).min(area.width);
+                shapes.push(Shape::Text {
+                    area: Rect { x: area.right() - width, width, ..area },
+                    baseline: baseline(area, used),
+                    size: used * s as u16,
+                    weight,
+                    color: if *quiet { theme.quiet } else { theme.text },
+                    text: text.clone(),
+                });
+            }
+            Element::Graph { values } => {
+                fill(area, RADIUS, theme.background);
+                for part in 1..4 {
+                    fill(
+                        Rect { y: area.y + area.height * part / 4, height: s, ..area },
+                        0,
+                        theme.line,
+                    );
+                }
+                let area = area.inset(s);
+                let color = theme.accent_soft;
+                shapes.push(Shape::Graph { area, values: values.clone(), line: 2 * s, color });
+            }
             Element::Line => fill(area, 0, theme.line),
             Element::Card(_) => {
                 fill(area, radius::CARD, theme.card);
@@ -447,7 +682,11 @@ impl Interface {
                 });
             }
             Element::Row { .. } | Element::Column { .. } => {}
-            Element::Space(_) | Element::Fill | Element::Wide(_) => {}
+            Element::Space(_)
+            | Element::Fill
+            | Element::Wide(_)
+            | Element::Tall(_)
+            | Element::Scroll(_) => {}
         }
         if state.focused && self.shows_focus {
             shapes.push(Shape::Outline {
@@ -471,7 +710,7 @@ struct State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{button, column, row, text};
+    use crate::{Cell, button, column, row, text};
     use luxe_graphics::{Surface, Typeface};
 
     #[derive(Clone, Debug, PartialEq)]
@@ -554,7 +793,9 @@ mod tests {
     /// The middle of the control with this number.
     fn control(sample: &Sample, number: usize, fonts: &mut Fonts) -> Rect {
         let view = sample.view();
-        let placed = place_everything(&view, (400, 420), 1, fonts);
+        let mut ui = Interface::new(Theme::DARK);
+        ui.size = (400, 420);
+        let placed = ui.place(&view, fonts);
         placed.iter().filter(|p| p.element.is_control()).nth(number).unwrap().area
     }
 
@@ -636,6 +877,65 @@ mod tests {
     }
 
     #[test]
+    fn long_parts_scroll() {
+        let mut fonts = fonts();
+        let mut ui = Interface::new(Theme::DARK);
+        ui.size = (300, 200);
+        let item = |number: usize| Element::Item {
+            cells: vec![Cell { text: format!("{number}"), width: 0, right: false, quiet: false }],
+            selected: false,
+            message: Some(number),
+        };
+        let list = Element::Column { gap: 0, padding: 0, children: (0..50).map(item).collect() };
+        let view = column([text("Top", TextStyle::Heading), Element::Scroll(Box::new(list))]);
+        let mut click = |ui: &mut Interface, y: i32| {
+            ui.handle(&view, Input::Press(20, y), &mut fonts);
+            ui.handle(&view, Input::Release(20, y), &mut fonts)
+        };
+        assert_eq!(click(&mut ui, 40), Some(0));
+        assert_eq!(click(&mut ui, 5), None);
+        click(&mut ui, 5);
+        ui.handle(&view, Input::Wheel(3), &mut super::tests::fonts());
+        assert_eq!(click(&mut ui, 40), Some(5));
+        ui.handle(&view, Input::Wheel(1000), &mut super::tests::fonts());
+        assert_eq!(click(&mut ui, 195), Some(49));
+        // The bar goes back to the start, and the keyboard brings items into view.
+        let bar = ui.scrollbar().unwrap();
+        ui.handle(&view, Input::Press(bar.x, bar.y + 1), &mut super::tests::fonts());
+        ui.handle(&view, Input::Move(bar.x, -500), &mut super::tests::fonts());
+        ui.handle(&view, Input::Release(bar.x, 0), &mut super::tests::fonts());
+        assert_eq!(click(&mut ui, 40), Some(0));
+        for _ in 0..20 {
+            ui.handle(
+                &view,
+                Input::Key(Key::Tab, Modifiers::default()),
+                &mut super::tests::fonts(),
+            );
+        }
+        assert!(ui.scrolled > 500);
+        let enter = Input::Key(Key::Enter, Modifiers::default());
+        assert_eq!(ui.handle(&view, enter, &mut super::tests::fonts()), Some(20));
+    }
+
+    #[test]
+    fn fields_use_the_clipboard() {
+        let (mut app, mut ui, mut fonts) = setup();
+        app.typed = "one two".into();
+        let control = Modifiers { control: true, ..Default::default() };
+        for _ in 0..5 {
+            send(&mut app, &mut ui, &mut fonts, Input::Key(Key::Tab, Modifiers::default()));
+        }
+        // Everything is selected after coming with the keyboard.
+        send(&mut app, &mut ui, &mut fonts, Input::Key(Key::Control('x'), control));
+        assert_eq!(app.typed, "");
+        assert_eq!(ui.take_clipboard(), Some(Clipboard::Copy("one two".into())));
+        send(&mut app, &mut ui, &mut fonts, Input::Key(Key::Control('v'), control));
+        assert_eq!(ui.take_clipboard(), Some(Clipboard::Paste));
+        let message = ui.paste(&app.view(), "a\nb\n", &mut fonts);
+        assert_eq!(message, Some(Message::Type("a b".into())));
+    }
+
+    #[test]
     fn only_changes_are_drawn_and_the_picture_is_the_same() {
         let (mut app, mut ui, mut fonts) = setup();
         let everything = |scene: &Scene| scene.changes_since(&Scene::default());
@@ -648,7 +948,8 @@ mod tests {
             random = random.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             let value = (random >> 32) as i32 & 0xff_ffff;
             let (x, y) = (value % 400, value / 400 % 420);
-            let input = match value % 5 {
+            let input = match value % 6 {
+                5 => Input::Wheel(1),
                 0 => Input::Press(x, y),
                 1 => Input::Release(x, y),
                 2 => Input::Key(Key::Tab, Modifiers::default()),

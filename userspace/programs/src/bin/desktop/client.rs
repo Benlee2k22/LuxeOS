@@ -1,6 +1,6 @@
 use alloc::string::String;
 
-use luxe_desktop_protocol::{Cursor, Event, Request};
+use luxe_desktop_protocol::{Content, Cursor, Event, Request};
 use luxe_graphics::Rect;
 use luxe_sdk::Error;
 use luxe_sdk::messages::{Channel, SharedPixels};
@@ -28,6 +28,8 @@ pub struct Client {
     pub told: Option<(i32, i32, bool)>,
     /// It waits to hear that its picture is on the screen.
     pub wants_frame: bool,
+    /// Text that came with the last request.
+    pub text: Option<String>,
     /// The connection has ended or the program broke the rules.
     pub is_gone: bool,
 }
@@ -44,6 +46,7 @@ impl Client {
             cursor: Cursor::Arrow,
             told: None,
             wants_frame: false,
+            text: None,
             is_gone: false,
         }
     }
@@ -61,6 +64,15 @@ impl Client {
         }
     }
 
+    /// Sends the clipboard.
+    pub fn send_text(&mut self, content: Content, text: &str) {
+        if let Ok(shared) = SharedPixels::from_text(text) {
+            let event = Event::Clipboard(content, text.len() as i32);
+            // A program that does not keep up can ask again.
+            let _ = self.channel.send(&event.encode(), Some(&shared));
+        }
+    }
+
     /// Takes the next request. Handles everything that only concerns the client.
     pub fn next_request(&mut self) -> Option<Request> {
         let (message, handle) = match self.channel.receive() {
@@ -75,8 +87,11 @@ impl Client {
             self.is_gone = true;
             return None;
         };
+        let pixels = handle.and_then(|handle| SharedPixels::open(handle).ok());
+        if let Request::Copy(_, size) = request {
+            self.text = pixels.as_ref().and_then(|shared| shared.text(size as usize));
+        }
         if let Request::Attach { width, height } = request {
-            let pixels = handle.and_then(|handle| SharedPixels::open(handle).ok());
             // Never trust the size that a program claims.
             match pixels.filter(|pixels| pixels.len() >= width as usize * height as usize) {
                 Some(pixels) => self.buffer = Some(Buffer { pixels, width, height }),

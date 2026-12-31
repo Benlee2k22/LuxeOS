@@ -5,6 +5,8 @@
 extern crate alloc;
 
 pub mod settings;
+pub mod toolkit;
+pub mod transfer;
 
 use alloc::format;
 use alloc::string::String;
@@ -27,6 +29,7 @@ pub fn size(bytes: u64) -> String {
         unit = next;
     }
     match unit {
+        "bytes" if bytes == 1 => "1 byte".into(),
         "bytes" => format!("{bytes} bytes"),
         _ => format!("{}.{} {unit}", value / 10, value % 10),
     }

@@ -107,14 +107,44 @@ fn target_folder() -> PathBuf {
 }
 
 /// The programs that go on the disk image, from `userspace/programs`.
-const PROGRAMS: [&str; 29] = [
-    "check", "copy", "count", "crash", "date", "delete", "desktop", "devices", "echo", "files",
-    "find", "folder", "gallery", "list", "log", "move", "primes", "programs", "restart", "search",
-    "settings", "shell", "show", "shutdown", "sketch", "stop", "system", "terminal", "write",
+const PROGRAMS: [&str; 33] = [
+    "calculator",
+    "check",
+    "copy",
+    "count",
+    "crash",
+    "date",
+    "delete",
+    "desktop",
+    "devices",
+    "echo",
+    "files",
+    "find",
+    "folder",
+    "gallery",
+    "list",
+    "log",
+    "move",
+    "notes",
+    "photos",
+    "primes",
+    "programs",
+    "restart",
+    "search",
+    "settings",
+    "shell",
+    "show",
+    "shutdown",
+    "sketch",
+    "stop",
+    "system",
+    "tasks",
+    "terminal",
+    "write",
 ];
 
 /// Files next to the programs, and where they come from in `assets`.
-const OTHER_FILES: [(&str, &str); 8] = [
+const OTHER_FILES: [(&str, &str); 9] = [
     ("apps.txt", "apps.txt"),
     ("fonts/Inter-Regular.ttf", "fonts/source/Inter-Regular.ttf"),
     ("fonts/Inter-Medium.ttf", "fonts/source/Inter-Medium.ttf"),
@@ -122,6 +152,7 @@ const OTHER_FILES: [(&str, &str); 8] = [
     ("fonts/InterDisplay-Light.ttf", "fonts/source/InterDisplay-Light.ttf"),
     ("fonts/GeistMono-Regular.ttf", "fonts/source/GeistMono-Regular.ttf"),
     ("fonts/Inter-LICENSE.txt", "fonts/source/Inter-LICENSE.txt"),
+    ("libraries-LICENSE.txt", "libraries-LICENSE.txt"),
     ("fonts/Geist-LICENSE.txt", "fonts/source/Geist-LICENSE.txt"),
 ];
 
@@ -236,6 +267,7 @@ fn check() -> Result<()> {
         "luxe-acpi",
         "luxe-block",
         "luxe-boot-protocol",
+        "luxe-calculator",
         "luxe-desktop-protocol",
         "luxe-fat32",
         "luxe-graphics",
@@ -243,6 +275,7 @@ fn check() -> Result<()> {
         "luxe-memory",
         "luxe-mouse",
         "luxe-pci",
+        "luxe-pictures",
         "luxe-scheduler",
         "luxe-shell",
         "luxe-terminal",

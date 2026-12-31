@@ -14,7 +14,8 @@ Windows desktop, calm, precise and light.
 | Colours of controls | `ui/src/theme.rs` |
 | Palette | `graphics/src/color.rs` |
 | Glass and blur | `graphics/src/glass.rs` |
-| Buttons, fields, switches, sliders, choices | `ui/src/interface.rs` |
+| Buttons, fields, switches, sliders, choices, lists, graphs | `ui/src/interface.rs` |
+| Menus, dialogs and buttons for programs that draw themselves | `userspace/programs/src/toolkit.rs` |
 | Taskbar, Start menu, menus, window frames | `userspace/programs/src/bin/desktop/` |
 | Icons | `assets/icons/source/*.svg`, drawn to `assets/icons/*.png` |
 | Wallpaper | `assets/wallpapers/ribbons.png` |
@@ -126,7 +127,22 @@ logo comes from the owner's artwork. Do not redraw it.
 Only show what works. No icons for programs that do not exist. Network and sound
 show that there is no driver yet.
 
+## Parts of a window
+
+| Part | Rule |
+|---|---|
+| Bar with actions | 50 high, Graphite, a line below. Text buttons left, icons right |
+| Button | 34 high. One purple button at most, for what finishes the work |
+| List | Rows of 38, or 44 with an icon. The chosen one is purple |
+| Pages | A list on the left, 160 to 178 wide, or a choice at the top if there are three |
+| Line at the bottom | 30 to 34 high, small and quiet: what is there, or what has just happened |
+| Menu | Opens at the mouse, rows of 34, thin lines between groups |
+| Dialog | 400 wide, in the middle, the rest darker. The question is the title, the first button at the right is what Enter does, Escape cancels |
+| Graph | Newest value at the right, a line of 2 pixels, quarters as thin lines |
+
+Prefer a line at the bottom to a dialog. Ask only before something is lost.
+
 ## Still missing
 
-Dropdown lists, dialog boxes, scrolling inside of Luxe UI, and fading of controls
-under the mouse. Add them here and in `design.rs` when the first program needs them.
+Dropdown lists, and fading of controls under the mouse. Add them here and in
+`design.rs` when the first program needs them.

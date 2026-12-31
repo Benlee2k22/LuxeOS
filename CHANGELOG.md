@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.0.8 (31 December 2026)
+
+- Notes, a text editor with undo, searching and a question before text is lost
+- Photos, for PNG, JPEG, BMP and QOI pictures, with zoom and your own wallpaper
+- Calculator with exact decimal numbers, brackets, roots and percentages
+- Task Manager with programs, graphs and facts about the computer
+- Files copies, moves, renames, creates folders and restores from the bin. Large
+  copies show their progress and can be stopped
+- Settings has pages, with wallpaper, storage and facts about the computer
+- Clipboard for texts and files, and selection in every text field
+- The Print key saves a picture of the screen
+- Leaving the desktop or shutting down closes programs first, so that they can ask
+- The taskbar shows chosen programs and those that are open
+- Luxe UI has lists, large keys, graphs and scrolling. Programs that draw themselves
+  share menus, dialogs and buttons
+- The kernel reports how busy processors, memory and disks are
+
 ## 0.0.7 (31 December 2026)
 
 - Luxe Glass: transparent, blurred surfaces with light on their edges

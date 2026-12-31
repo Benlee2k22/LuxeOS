@@ -1,5 +1,6 @@
 //! Shared memory, messages between programs, and the screen.
 
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -34,6 +35,31 @@ impl SharedPixels {
         unsafe { call(abi::INFO, [number, info.as_mut_ptr() as u64, 0, 0]) }?;
         let address = harmless(abi::MAP_SHARED, [number, 0, 0, 0])? as *mut u32;
         Ok(Self { handle, address, pixels: Info::from_bytes(&info).size as usize / 4 })
+    }
+
+    /// Shares a text instead, four bytes per pixel.
+    pub fn from_text(text: &str) -> Result<Self, Error> {
+        let mut words = Vec::with_capacity(text.len().div_ceil(4));
+        for bytes in text.as_bytes().chunks(4) {
+            let mut word = [0; 4];
+            word[..bytes.len()].copy_from_slice(bytes);
+            words.push(u32::from_le_bytes(word));
+        }
+        let shared = Self::new(words.len().max(1))?;
+        shared.copy_in(0, &words);
+        Ok(shared)
+    }
+
+    /// Reads a text of this many bytes. Returns `None` if it is not one.
+    pub fn text(&self, bytes: usize) -> Option<String> {
+        let mut words = vec![0; bytes.div_ceil(4)];
+        if words.len() > self.pixels {
+            return None;
+        }
+        self.copy_out(0, &mut words);
+        let mut all: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        all.truncate(bytes);
+        String::from_utf8(all).ok()
     }
 
     /// How many pixels there is room for.

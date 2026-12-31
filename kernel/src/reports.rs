@@ -10,7 +10,7 @@ use luxe_pci::Device;
 
 use crate::console::MemoryAtStart;
 use crate::sync::SpinLock;
-use crate::{Size, VERSION, files, line, log, process, sched, timer};
+use crate::{Size, VERSION, drivers, files, line, log, memory, percpu, process, sched, timer};
 
 /// What the start-up found out.
 pub struct Computer {
@@ -35,6 +35,7 @@ pub fn get(number: u64) -> Result<String, Error> {
         luxe_abi::REPORT_DEVICES => Ok(devices()),
         luxe_abi::REPORT_PROGRAMS => Ok(programs()),
         luxe_abi::REPORT_LOG => Ok(log::recent()),
+        luxe_abi::REPORT_USAGE => Ok(usage()),
         _ => Err(Error::BadValue),
     }
 }
@@ -61,6 +62,27 @@ fn system() -> String {
     let (hours, minutes) = (seconds / 3600, seconds / 60 % 60);
     lines.push(("Running for", format!("{hours}:{minutes:02}:{:02}", seconds % 60)));
     lines.push(("Date", Date::from_seconds(files::seconds_now()).to_string()));
+    lines.iter().map(|(name, value)| format!("{name}\t{value}\n")).collect()
+}
+
+fn usage() -> String {
+    let space = files::space();
+    let idle = sched::usage().idle;
+    let (read, written) = drivers::transferred();
+    let guard = COMPUTER.lock();
+    let Some(computer) = guard.as_ref() else { return String::new() };
+    let used = computer.memory.in_use();
+    let lines = [
+        ("processors", percpu::all().count() as u64),
+        ("time", timer::now()),
+        ("idle", idle),
+        ("memory used", used),
+        ("memory total", used + memory::usage().free),
+        ("disk read", read),
+        ("disk written", written),
+        ("files free", space.as_ref().map_or(0, |space| space.free)),
+        ("files total", space.as_ref().map_or(0, |space| space.total)),
+    ];
     lines.iter().map(|(name, value)| format!("{name}\t{value}\n")).collect()
 }
 

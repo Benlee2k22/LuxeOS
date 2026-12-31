@@ -69,6 +69,9 @@ pub fn title_bar(scale: i32, active: bool) -> Glass {
     Glass { radius: 0, tint: TINT, opacity, edge: 0, edge_width: scale, shine }
 }
 
+/// Behind selected text and selected rows.
+pub const SELECTION: Color = Color(0x4a_38_85);
+
 /// The rounded area behind something that is active or under the mouse.
 pub fn highlight(surface: &mut Surface, area: Rect, radius: i32, strength: u8) {
     surface.glow(area, radius, palette::PLATINUM_WHITE, strength);

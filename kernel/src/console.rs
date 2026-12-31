@@ -209,7 +209,7 @@ impl Console {
                     Key::End => self.push("\x1b[F"),
                     Key::Insert => self.push("\x1b[2~"),
                     Key::Delete => self.push("\x1b[3~"),
-                    Key::PageUp | Key::PageDown | Key::Function(_) => {}
+                    Key::PageUp | Key::PageDown | Key::PrintScreen | Key::Function(_) => {}
                 }
             }
         }

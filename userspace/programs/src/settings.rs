@@ -14,6 +14,12 @@ const RECENT: &str = "/settings/recent.txt";
 const MOST_RECENT: usize = 12;
 /// Deleted files wait here until somebody empties it.
 pub const BIN: &str = "/Bin";
+/// Where files in the bin came from: name, tab and path in each line.
+const BIN_ORIGINS: &str = "/settings/bin.txt";
+pub const DOCUMENTS: &str = "/Documents";
+pub const PICTURES: &str = "/Pictures";
+/// Never larger than needed, because the desktop loads it.
+pub const OWN_WALLPAPER: &str = "/settings/wallpaper.png";
 
 /// How much work goes into the look of the desktop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +53,8 @@ pub struct Settings {
     pub animations: bool,
     pub long_clock: bool,
     pub clock_widget: bool,
+    /// [`OWN_WALLPAPER`] instead of the one of the system.
+    pub own_wallpaper: bool,
     /// The name of the person in the Start menu.
     pub name: String,
     pub shortcuts: Vec<Shortcut>,
@@ -65,6 +73,7 @@ impl Default for Settings {
             animations: true,
             long_clock: true,
             clock_widget: true,
+            own_wallpaper: false,
             name: "User".into(),
             shortcuts: default_shortcuts(),
         }
@@ -91,6 +100,7 @@ impl Settings {
                 "animations" => settings.animations = yes,
                 "24-hour clock" => settings.long_clock = yes,
                 "clock on the desktop" => settings.clock_widget = yes,
+                "own wallpaper" => settings.own_wallpaper = yes,
                 "name" if !value.is_empty() => settings.name = value.chars().take(40).collect(),
                 "shortcuts" => has_shortcuts = true,
                 "shortcut" => {
@@ -116,18 +126,19 @@ impl Settings {
         let quality = QUALITIES.iter().find(|(quality, _)| *quality == self.quality);
         let mut text = format!(
             "quality: {}\nanimations: {}\n24-hour clock: {}\nclock on the desktop: {}\n\
-             name: {}\nshortcuts: {}\n",
+             own wallpaper: {}\nname: {}\nshortcuts: {}\n",
             quality.map_or("Quality", |(_, name)| name),
             yes(self.animations),
             yes(self.long_clock),
             yes(self.clock_widget),
+            yes(self.own_wallpaper),
             self.name,
             self.shortcuts.len()
         );
         for Shortcut { target, place: (x, y) } in &self.shortcuts {
             text += &format!("shortcut: {x} {y} {target}\n");
         }
-        write_file(DESKTOP, &text)
+        write_file(DESKTOP, text)
     }
 
     /// The time of day the way the person wants to see it.
@@ -140,11 +151,47 @@ impl Settings {
     }
 }
 
-/// Replaces the contents of a text file.
-pub fn write_file(path: &str, text: &str) -> Result<(), Error> {
+/// Creates a folder, unless it is there already.
+pub fn make_folder(path: &str) -> Result<(), Error> {
+    match files::create_folder(path) {
+        Err(Error::AlreadyExists) => Ok(()),
+        result => result,
+    }
+}
+
+/// The icon for a file, by its name.
+pub fn file_icon(name: &str) -> &'static str {
+    let name = name.to_ascii_lowercase();
+    let text = [".txt", ".md", ".log", ".toml", ".rs", ".csv", ".json"];
+    match name.as_str() {
+        name if luxe_pictures::is_picture(name) => "picture",
+        name if text.iter().any(|ending| name.ends_with(ending)) => "text",
+        _ => "file",
+    }
+}
+
+/// Finds a name that is still free in a folder, such as `Notes 2.txt`.
+pub fn free_name(folder: &str, name: &str) -> String {
+    let (stem, ending) = match name.rfind('.') {
+        Some(at) if at > 0 => name.split_at(at),
+        _ => (name, ""),
+    };
+    let names = (1..10_000).map(|number| match number {
+        1 => name.into(),
+        _ => format!("{stem} {number}{ending}"),
+    });
+    let mut names = names;
+    names
+        .find(|name| files::info(&crate::child(folder, name)).is_err())
+        .unwrap_or_else(|| name.into())
+}
+
+/// Replaces the contents of a file.
+pub fn write_file(path: &str, contents: impl AsRef<[u8]>) -> Result<(), Error> {
+    let contents = contents.as_ref();
     let file = File::change(path)?;
-    file.write(0, text.as_bytes())?;
-    file.set_size(text.len() as u64)?;
+    file.write(0, contents)?;
+    file.set_size(contents.len() as u64)?;
     file.close()
 }
 
@@ -207,45 +254,81 @@ pub fn remember_recent(path: &str) {
     let text: String =
         all.iter().take(MOST_RECENT).map(|(time, path)| format!("{time} {path}\n")).collect();
     // Without a working disk there are just no recent files.
-    let _ = write_file(RECENT, &text);
+    let _ = write_file(RECENT, text);
 }
 
 /// Moves a file or folder to the bin, under a name that is still free there.
 pub fn move_to_bin(path: &str) -> Result<(), Error> {
-    match files::create_folder(BIN) {
-        Ok(()) | Err(Error::AlreadyExists) => {}
-        Err(e) => return Err(e),
+    make_folder(BIN)?;
+    let name = free_name(BIN, path.rsplit('/').next().unwrap_or(path));
+    files::rename(path, &crate::child(BIN, &name))?;
+    let mut origins = bin_origins();
+    origins.retain(|(other, _)| *other != name);
+    origins.push((name, path.into()));
+    save_origins(&origins)
+}
+
+/// Names in the bin and where they came from.
+fn bin_origins() -> Vec<(String, String)> {
+    let text = files::read(BIN_ORIGINS).unwrap_or_default();
+    let split = |line: &str| line.split_once('\t').map(|(name, path)| (name.into(), path.into()));
+    String::from_utf8_lossy(&text).lines().filter_map(split).collect()
+}
+
+fn save_origins(origins: &[(String, String)]) -> Result<(), Error> {
+    let lines = origins.iter().map(|(name, path)| format!("{name}\t{path}\n"));
+    write_file(BIN_ORIGINS, lines.collect::<String>())
+}
+
+/// Moves something from the bin back to where it was. Returns its new path.
+pub fn restore(name: &str) -> Result<String, Error> {
+    let mut origins = bin_origins();
+    let index = origins.iter().position(|(other, _)| other == name);
+    let origin = index.map_or_else(|| crate::child("/", name), |index| origins[index].1.clone());
+    let (folder, old_name) = origin.rsplit_once('/').unwrap_or(("", &origin));
+    // The folder may be gone in the meantime.
+    let is_there = files::info(folder).is_ok_and(|info| info.is_folder());
+    let folder = if is_there { folder } else { "/" };
+    let target = crate::child(folder, &free_name(folder, old_name));
+    files::rename(&crate::child(BIN, name), &target)?;
+    if let Some(index) = index {
+        origins.remove(index);
+        save_origins(&origins)?;
     }
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let (stem, ending) = match name.rfind('.') {
-        Some(at) if at > 0 => name.split_at(at),
-        _ => (name, ""),
-    };
-    for number in 1..1000 {
-        let new = match number {
-            1 => format!("{BIN}/{name}"),
-            _ => format!("{BIN}/{stem} {number}{ending}"),
-        };
-        match files::rename(path, &new) {
-            Err(Error::AlreadyExists) => {}
-            result => return result,
-        }
+    Ok(target)
+}
+
+/// Deletes one thing in the bin for good.
+pub fn delete_from_bin(name: &str) -> Result<(), Error> {
+    let path = crate::child(BIN, name);
+    remove_all(&path)?;
+    let mut origins = bin_origins();
+    origins.retain(|(other, _)| other != name);
+    save_origins(&origins)
+}
+
+/// Removes a file, or a folder with everything in it.
+fn remove_all(path: &str) -> Result<(), Error> {
+    if files::info(path)?.is_folder() {
+        let mut all = Vec::new();
+        crate::walk(path, &mut |folder, name, _| {
+            all.push(crate::child(folder, name));
+            Ok(())
+        })?;
+        // Contents come after their folders.
+        all.iter().rev().try_for_each(|path| files::remove(path))?;
     }
-    Err(Error::AlreadyExists)
+    files::remove(path)
 }
 
 /// Deletes everything in the bin for good.
 pub fn empty_bin() -> Result<(), Error> {
-    let mut all = Vec::new();
-    match crate::walk(BIN, &mut |folder, name, _| {
-        all.push(crate::child(folder, name));
-        Ok(())
-    }) {
+    let items = match files::list(BIN) {
         Err(Error::NotFound) => return Ok(()),
         result => result?,
-    }
-    // Contents come after their folders.
-    all.iter().rev().try_for_each(|path| files::remove(path))
+    };
+    items.iter().try_for_each(|(name, _)| remove_all(&crate::child(BIN, name)))?;
+    save_origins(&[])
 }
 
 /// A program with a window.
@@ -254,18 +337,24 @@ pub struct App {
     pub program: String,
     pub icon: String,
     pub name: String,
+    /// Always in the taskbar.
+    pub pinned: bool,
 }
 
 /// The programs with windows that are on this computer. `/system/apps.txt` holds
-/// their names and icons.
+/// their names and icons. A plus marks those that are always in the taskbar.
 pub fn installed_apps() -> Vec<App> {
     let list = files::read("/system/apps.txt").unwrap_or_default();
     String::from_utf8_lossy(&list)
         .lines()
         .filter_map(|line| {
+            let (line, pinned) = match line.strip_prefix('+') {
+                Some(line) => (line, true),
+                None => (line, false),
+            };
             let mut words = line.splitn(3, ' ');
             let (program, icon, name) = (words.next()?, words.next()?, words.next()?);
-            Some(App { program: program.into(), icon: icon.into(), name: name.into() })
+            Some(App { program: program.into(), icon: icon.into(), name: name.into(), pinned })
         })
         .filter(|app| files::info(&format!("/system/programs/{}", app.program)).is_ok())
         .collect()

@@ -5,14 +5,14 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-use luxe_desktop_protocol::{Event, PointerAction, Request};
+use luxe_desktop_protocol::{Content, Event, PointerAction, Request};
 use luxe_graphics::{Backdrop, Damage, Rect, Surface, palette};
 use luxe_programs::settings::{self, App, Quality, Settings, Shortcut};
 use luxe_sdk::abi::{InputEvent, Key, Modifiers};
 use luxe_sdk::messages::{Listener, OwnScreen, Source, wait_any};
 use luxe_sdk::programs::{Ending, Program};
 use luxe_sdk::streams::{ERRORS, pipe};
-use luxe_sdk::{Error, system, time};
+use luxe_sdk::{Error, files, system, time};
 use luxe_ui::design::{self, BLUR, time as length};
 use luxe_ui::{Fonts, Weight};
 use luxe_window_manager::{Manager, Outcome, Part, Place, WindowId};
@@ -34,6 +34,8 @@ const FRAME: u64 = 6_900;
 /// Requests to handle for one program before the others get their turn.
 const MOST_REQUESTS: usize = 64;
 const DOUBLE_CLICK: u64 = 400_000;
+/// How long programs may take to close, with somebody answering their questions.
+const CLOSING: u64 = 60_000_000;
 
 /// What was on the screen for one window. A difference means that it has to be
 /// drawn again.
@@ -107,6 +109,11 @@ pub struct Desktop {
     over: Option<WindowId>,
     /// Somebody chose to go back to the terminal.
     is_over: bool,
+    clipboard: Option<(Content, String)>,
+    /// What to do when all windows are closed, and when to give up on that.
+    leaving: Option<(Choice, u64)>,
+    /// Programs in the taskbar.
+    shown_apps: Vec<usize>,
     pictures: u64,
     total_time: u64,
     longest: u64,
@@ -119,7 +126,8 @@ impl Desktop {
         let units = Units::new(area, scale);
         let settings = Settings::load();
         let apps = settings::installed_apps();
-        let taskbar = Taskbar::new(area, units, apps.len());
+        let shown_apps: Vec<usize> = (0..apps.len()).filter(|&index| apps[index].pinned).collect();
+        let taskbar = Taskbar::new(area, units, &shown_apps);
         // Windows stay above the taskbar.
         let free = Rect { height: taskbar.area.y - units.px(8), ..area };
         let position = (area.width / 2, area.height / 2);
@@ -127,7 +135,7 @@ impl Desktop {
         damage.add(area);
         Self {
             icons: Icons::default(),
-            wallpaper: Wallpaper::load(area),
+            wallpaper: Wallpaper::load(area, settings.own_wallpaper),
             units,
             grid: Grid::new(free, units),
             glazing: Glazing { quality: settings.quality, live: Vec::new() },
@@ -166,6 +174,9 @@ impl Desktop {
             held: None,
             over: None,
             is_over: false,
+            clipboard: None,
+            leaving: None,
+            shown_apps,
             pictures: 0,
             total_time: 0,
             longest: 0,
@@ -204,6 +215,7 @@ impl Desktop {
             let more = self.handle_requests();
             self.remove_gone();
             self.check_programs();
+            self.check_leaving();
             self.check_time();
             self.follow_changes();
 
@@ -225,6 +237,7 @@ impl Desktop {
                 until = until.min(next_picture);
             }
             until = until.min(self.tooltip_at.unwrap_or(u64::MAX));
+            until = until.min(self.leaving.as_ref().map_or(u64::MAX, |(_, limit)| *limit));
             let mut sources: Vec<&dyn Source> = vec![&self.screen, &self.listener];
             sources.extend(self.clients.iter().map(|client| &client.channel as &dyn Source));
             sources.extend(self.programs.iter().map(|(_, program)| program as &dyn Source));
@@ -240,6 +253,86 @@ impl Desktop {
         match Program::start(&path, arguments, [input.stream(), ERRORS, ERRORS], true) {
             Ok(program) => self.programs.push((self.app_name(name), program)),
             Err(e) => self.notify(format!("Cannot start {}", self.app_name(name)), e.to_string()),
+        }
+    }
+
+    /// Opens a file or folder with the program for it.
+    fn open_path(&mut self, path: &str) {
+        if !path.starts_with('/') {
+            // The name of a program, from another one such as Settings.
+            if self.apps.iter().any(|app| app.program == path) {
+                self.launch(path, "");
+            }
+            return;
+        }
+        // Quotes would end the argument, and no file can have one in its name.
+        let arguments = format!("\"{}\"", path.replace('"', ""));
+        let is_folder = files::info(path).is_ok_and(|info| info.is_folder());
+        let program = match path {
+            _ if is_folder => "files",
+            path if luxe_pictures::is_picture(path) => "photos",
+            _ => "notes",
+        };
+        self.launch(program, &arguments);
+    }
+
+    /// Asks all programs to close before the desktop, or the computer, goes.
+    fn leave(&mut self, choice: Choice) {
+        self.close_panels();
+        self.clients.iter_mut().for_each(|client| _ = client.send(&Event::Close));
+        self.leaving = Some((choice, time() + CLOSING));
+    }
+
+    fn check_leaving(&mut self) {
+        let Some((_, limit)) = &self.leaving else { return };
+        if let Some(client) = self.clients.iter().find(|client| client.window.is_some()) {
+            if time() >= *limit {
+                self.leaving = None;
+                let name = self.app_name(&client.app.clone());
+                let text = "Close it first, or end it in the Task Manager".into();
+                self.notify(format!("{name} is still open"), text);
+            }
+            return;
+        }
+        match self.leaving.take() {
+            Some((Choice::Leave, _)) => self.is_over = true,
+            // Both only return with a problem.
+            Some((Choice::Restart, _)) => {
+                let problem = system::restart();
+                self.notify("Cannot restart".into(), problem.to_string());
+            }
+            Some(_) => {
+                let problem = system::shut_down();
+                self.notify("Cannot shut down".into(), problem.to_string());
+            }
+            None => {}
+        }
+    }
+
+    /// Saves a picture of the screen, without the pointer.
+    fn take_screenshot(&mut self) {
+        self.close_menu();
+        self.hide_tooltip();
+        let (width, height) = (self.screen.info.width, self.screen.info.height);
+        let area = self.area();
+        let mut pixels = core::mem::take(&mut self.picture);
+        if let Some(mut surface) = Surface::new(&mut pixels, width, height) {
+            self.draw_scene(&mut surface, area, false);
+        }
+        let file = luxe_pictures::encode_png(width, height, &pixels);
+        self.picture = pixels;
+        self.damage.add(area);
+        let date = system::date().to_string().replace(':', ".");
+        let path = format!("{}/Screenshot {date}.png", settings::PICTURES);
+        let result = settings::make_folder(settings::PICTURES).and_then(|()| {
+            let new = files::File::change(&path)?;
+            new.write(0, &file)?;
+            new.set_size(file.len() as u64)?;
+            new.close()
+        });
+        match result {
+            Ok(()) => self.notify("Screenshot saved".into(), "Photos shows it".into()),
+            Err(e) => self.notify("Cannot save the screenshot".into(), e.to_string()),
         }
     }
 
@@ -336,6 +429,9 @@ impl Desktop {
 
     fn reload(&mut self) {
         self.settings = Settings::load();
+        if self.wallpaper.is_outdated(self.settings.own_wallpaper) {
+            self.wallpaper = Wallpaper::load(self.area(), self.settings.own_wallpaper);
+        }
         self.glazing = Glazing { quality: self.settings.quality, live: Vec::new() };
         self.style = Style::new(self.units.scale, self.settings.quality);
         self.selected = None;
@@ -392,6 +488,21 @@ impl Desktop {
                 }
             }
             (Request::Reload, Some(_)) => self.reload(),
+            (Request::Copy(content, _), Some(_)) => {
+                if let Some(text) = client.text.take() {
+                    self.clipboard = Some((content, text));
+                }
+            }
+            (Request::Paste, Some(id)) => {
+                // Only the window that somebody works with may read it.
+                if self.manager.active() == Some(id)
+                    && let Some((content, text)) = &self.clipboard
+                {
+                    client.send_text(*content, text);
+                }
+            }
+            (Request::Open(path), Some(_)) => self.open_path(&path),
+            (Request::Stay, Some(_)) => self.leaving = None,
             // The whole window changes its look with new memory.
             (Request::Attach { .. }, Some(id)) => self.damage_window(id),
             (Request::Title(title), Some(_)) => client.title = title,
@@ -560,6 +671,7 @@ impl Desktop {
             start("Open Terminal", "terminal"),
             None,
             Some(("Arrange icons".into(), Choice::ArrangeShortcuts)),
+            Some(("Take a screenshot".into(), Choice::Screenshot)),
             start("Desktop settings", "settings"),
             None,
             Some(("Leave the desktop".into(), Choice::Leave)),
@@ -657,19 +769,8 @@ impl Desktop {
                 self.is_locked = true;
                 self.damage.add(self.area());
             }
-            Choice::Leave => {
-                self.is_over = true;
-                self.clients.iter_mut().for_each(|client| _ = client.send(&Event::Close));
-            }
-            // Both only return with a problem.
-            Choice::Restart => {
-                let problem = system::restart();
-                self.notify("Cannot restart".into(), problem.to_string());
-            }
-            Choice::ShutDown => {
-                let problem = system::shut_down();
-                self.notify("Cannot shut down".into(), problem.to_string());
-            }
+            Choice::Leave | Choice::Restart | Choice::ShutDown => self.leave(choice),
+            Choice::Screenshot => self.take_screenshot(),
         }
     }
 
@@ -682,8 +783,13 @@ impl Desktop {
 
     fn open_shortcut(&mut self, index: usize) {
         if let Some(shortcut) = self.settings.shortcuts.get(index) {
-            let (program, arguments) = shortcuts::command(&shortcut.target);
-            self.launch(&program, &arguments);
+            match shortcuts::command(&shortcut.target) {
+                Some((program, arguments)) => self.launch(&program, &arguments),
+                None => {
+                    let path = shortcut.target.clone();
+                    self.open_path(&path);
+                }
+            }
         }
     }
 
@@ -698,7 +804,7 @@ impl Desktop {
             }
             Some(Hit::File(path)) => {
                 self.toggle_start();
-                self.launch("files", &format!("\"{path}\""));
+                self.open_path(&path);
             }
             Some(Hit::AllApps) => {
                 self.damage.add(start.area);
@@ -1040,6 +1146,9 @@ impl Desktop {
         if self.status.is_some() && key == Key::Escape {
             return self.toggle_status();
         }
+        if key == Key::PrintScreen {
+            return self.take_screenshot();
+        }
         let active = self.manager.active();
         let arrange = modifiers.system || modifiers.control && modifiers.alt;
         match (key, active) {
@@ -1174,6 +1283,14 @@ impl Desktop {
             (windows.clone().next().is_some(), windows.any(is_active))
         };
         let states: Vec<_> = self.apps.iter().map(state).collect();
+        let is_shown = |index: &usize| self.apps[*index].pinned || states[*index].0;
+        let shown: Vec<usize> = (0..self.apps.len()).filter(is_shown).collect();
+        if shown != self.shown_apps {
+            self.taskbar = Taskbar::new(self.area(), self.units, &shown);
+            self.shown_apps = shown;
+            self.damage.add(self.taskbar.area);
+            self.tooltip_at = None;
+        }
         for (index, state) in states.iter().enumerate() {
             if self.states.get(index) != Some(state) {
                 // The mark reaches a little below.

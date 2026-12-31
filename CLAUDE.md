@@ -5,7 +5,7 @@ The owner works on Windows. Tagline: "More performance. Less noise."
 
 ## Status
 
-Phases 1 to 7 are complete at version 0.0.7. **Do not start Phase 8 until the
+Phases 1 to 8 are complete at version 0.0.8. **Do not start Phase 9 until the
 owner says so.** The task list for it is in ROADMAP.md.
 
 The owner tests in VirtualBox 7.2 on Windows (Ryzen 7 3700X). After each update,
@@ -92,6 +92,9 @@ allowed pushing finished phases to `main`.
   changes below a panel makes the whole panel new: see `update_glass`.
 - `/settings/desktop.txt` belongs to the person. Read it again before writing it,
   because Settings, Files and the desktop all change it.
+- A window that has something to save must answer a wish to close: end, or call
+  `window.stay()`. Otherwise shutting down waits for a minute.
+- Picture files and the clipboard come from anywhere. Never trust sizes in them.
 - Interrupt handlers must not allocate memory or draw.
 - The `input-test` build copies the screen to the log as lines with `screen:`.
 - Never log typed text outside the `input-test` feature. It is private.
@@ -114,6 +117,6 @@ does not start a download.
 Colours are in `graphics/src/color.rs`, the logo artwork in `assets/logo/luxe-os.png`.
 The logo came from the owner. Do not redraw it: `cargo xtask logo` resizes it. The
 look is called Luxe Glass. Read DESIGN_SYSTEM.md before any work on something that
-people see, and compare the result with `docs/screenshots/phase-7-*.png`. The owner
+people see, and compare the result with `docs/screenshots/phase-8-*.png`. The owner
 decided on this look with two reference pictures: similar, not exact. Do not redesign
 it. The type is Inter. The kernel's own screens still use Geist.

@@ -15,13 +15,13 @@
 | 10 | Blocks above one page can use 1 GB of kernel addresses at most. | Phase 14, if it ever matters |
 | 11 | All cores share one queue of threads and one lock. That is fine for some 16 cores, but not for very many. | Phase 14 |
 | 12 | Freeing kernel stacks and program memory interrupts all cores. With more virtual cores than real ones, this gets slow. | Phase 14 |
-| 13 | A power cut while files change can leave some disk space marked as used. No file is harmed. There is no repair tool yet that frees it. | Phase 8, disk utility |
+| 13 | A power cut while files change can leave some disk space marked as used. No file is harmed. There is no repair tool yet that frees it. | Phase 12, with the disk tools of the installer |
 | 14 | Only SATA, virtio and NVMe disks with sectors of 512 bytes work. No IDE, USB or CD drives. | Phase 11 |
 | 15 | Each disk handles one request at a time. | Phase 14 |
 | 16 | FAT32 has no permissions, so every program can change every file outside `/system`. Files are limited to 4 GB. | Own filesystem or permissions, to be decided with Phase 10 |
-| 17 | Dates use the computer's clock as it is, without time zones. | Phase 8, settings |
-| 18 | Combined characters, emoji and scripts such as Arabic or Chinese are not shown. The fonts have Latin letters. | Phase 8, with more fonts |
-| 19 | When a program in the background writes while a command of several rows is being typed, the first rows of that command stay on the screen. | Phase 8, terminal app |
+| 17 | Dates use the computer's clock as it is, without time zones. | Phase 9 |
+| 18 | Combined characters, emoji and scripts such as Arabic or Chinese are not shown. The fonts have Latin letters. | When the fonts exist |
+| 19 | When a program in the background writes while a command of several rows is being typed, the first rows of that command stay on the screen. | Later, terminal |
 | 20 | `search`, `count` and `write` read their whole input into memory, so 64 MB is the limit. | When it matters |
 | 21 | The driver for VirtualBox's own mouse has never run, because QEMU has no such device. If the device is missing or refuses, the PS/2 mouse is used, and VirtualBox captures the mouse after a click. | The owner's next test |
 | 22 | Pictures are not in step with the screen's refresh, so fast movements can tear. UEFI screens offer no signal for it. | Phase 11, graphics drivers |
@@ -29,13 +29,16 @@
 | 33 | In VirtualBox, disks send no interrupts, because the PIIX3 chipset has no messages (MSI). The kernel looks every 60 µs instead. | Phase 11, interrupts over the I/O APIC |
 | 27 | The wallpaper comes from the owner's reference picture (1672 × 941), with everything on it removed. It is a little soft on large screens. The original artwork would be better. | When the owner has it |
 | 28 | The lock screen has no password, because there are no accounts. | Phase 10 |
-| 29 | Files cannot copy, rename or restore from the bin. The terminal can. | Phase 8 |
-| 30 | Lines in the terminal window are always 88 characters long. | Phase 8 |
+| 30 | Lines in the terminal window are always 88 characters long. | Later, terminal |
 | 31 | The logo key belongs to the host in most virtual machines. F10 and Ctrl+Escape open the Start menu as well. | None needed |
 | 32 | 3840 × 2160 is not tested, because the test machine offers no such mode. | When a machine does |
 | 24 | A desktop fits one screen, and its size cannot change while Luxe OS runs. | Phase 11 |
-| 25 | Text fields have no selection and no clipboard. | Phase 8 |
 | 26 | Any program can offer the service "desktop" while no desktop is running. | Phase 10, permissions |
+| 34 | Files can choose only one thing at a time. | Later |
+| 35 | Notes opens texts up to 2 MB, and only UTF-8. | When it matters |
+| 36 | Photos needs about four bytes of memory for every pixel, and a program may use 256 MB. Pictures above 24 million pixels are refused. Of animated pictures, only the first one shows. | When it matters |
+| 37 | The Task Manager cannot show the graphics processor, network, temperatures or services, and cannot change priorities. | With the parts it depends on |
+| 38 | Ending a program in the Task Manager does not ask that program. What it has not saved is lost. The Task Manager says so first. | None needed |
 
 ## Fixed
 

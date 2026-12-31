@@ -10,9 +10,9 @@ A phase is done when its features work in a real boot and the tests pass.
 | 4 | Storage | Done |
 | 5 | Command line | Done |
 | 6 | Graphics engine | Done |
-| 7 | Desktop environment | Done, waiting for review |
-| 8 | Native applications | Next |
-| 9 | Networking | Planned |
+| 7 | Desktop environment | Done |
+| 8 | Native applications | Done, waiting for review |
+| 9 | Networking | Next |
 | 10 | Package management | Planned |
 | 11 | Physical hardware | Planned |
 | 12 | Installer | Planned |
@@ -79,7 +79,7 @@ A phase is done when its features work in a real boot and the tests pass.
 - [x] Shut down and restart, with all files safe
 - [x] Memory for `Vec` and `String` in programs
 
-Tabs and themes follow with the windows of Phase 8.
+Tabs and themes are not planned for a certain phase yet.
 
 ## Phase 6: graphics engine
 
@@ -104,12 +104,30 @@ Tabs and themes follow with the windows of Phase 8.
 
 ## Phase 8: native applications
 
-1. Notes, with selection and clipboard
-2. Photos
-3. Calculator
-4. Files: copy, rename and restore from the bin
-5. Task manager and disk utility
-6. Dropdown lists, dialogs and scrolling in Luxe UI
-7. More settings: wallpaper, time zone, screen
+- [x] Files: copy, move, rename, new folders, restore from the bin, a menu for the
+      right mouse button
+- [x] Notes: a text editor with selection, undo, searching and lines that fit the window
+- [x] Photos: shows PNG, JPEG, BMP and QOI pictures, alone or side by side
+- [x] Calculator with exact decimal numbers
+- [x] Task Manager: programs, processor, memory and disk, and ending programs
+- [x] Settings: wallpaper, effects, clock, name, storage and facts about the computer
+- [x] A clipboard for texts and files that works between programs
+- [x] Pictures of the screen with the Print key
+- [x] Dialogs, menus, lists, graphs and scrolling for all programs
+
+The Task Manager does not show the graphics processor, network, temperatures, services
+or programs that start by themselves, because Luxe OS has none of these yet or cannot
+read them. A disk repair tool moves to Phase 12, and time zones to Phase 9, where the
+clock can also be set over the network.
+
+## Phase 9: networking
+
+1. Network cards of QEMU and VirtualBox (virtio, Intel E1000)
+2. Ethernet, ARP, IPv4, ICMP and DHCP
+3. UDP, DNS and TCP
+4. Sockets for programs, with a rule for who may use them
+5. Commands: network, ping and download
+6. Network page in Settings, and a real status in the taskbar
+7. Time over the network, and time zones
 
 Later phases follow the project brief and get a detailed list when they start.

@@ -5,11 +5,11 @@ More performance. Less noise.
 Luxe OS is a new operating system written in Rust, with its own kernel. It is
 not based on Linux, Windows or any other system.
 
-![The Luxe OS desktop with the Start menu, in QEMU](docs/screenshots/phase-7-start.png)
+![Notes, Task Manager and Calculator on the Luxe OS desktop, in QEMU](docs/screenshots/phase-8-programs.png)
 
-**Version 0.0.7 has a desktop.** Luxe OS starts with a wallpaper, a glass taskbar, a
-Start menu and the programs Files, Terminal, Sketch, Controls and Settings. There is
-no network, no sound and no web browser yet.
+**Version 0.0.8 has a desktop with its first real programs:** Files, Notes, Photos,
+Calculator, Task Manager, Settings, Terminal and Sketch. There is no network, no sound
+and no web browser yet.
 See [ROADMAP.md](ROADMAP.md).
 
 ## Run it
@@ -39,9 +39,15 @@ cargo xtask run
 - **Start menu:** click the logo, or press F10 or the logo key. Type to search
   programs and files.
 - **Icons:** drag them to another place, double-click to open, right-click for more.
-- **Files** shows folders and texts, and moves things to the bin.
-- **Settings** has three levels of visual quality, turns animations off and changes
-  the clock.
+- **Files** copies, moves, renames and deletes. The bin gives things back.
+- **Notes** writes texts. It asks before something is lost.
+- **Photos** shows PNG, JPEG, BMP and QOI pictures, and can make one your wallpaper.
+- **Calculator** works out a whole line, such as `2 × (3 + 4.5)`.
+- **Task Manager** shows what uses the processor, memory and disk, and ends programs.
+- **Settings** has the wallpaper, three levels of visual quality, animations, the
+  clock, your name and storage.
+- **The clipboard** takes texts and files from one program to another.
+- **The Print key** saves a picture of the screen in Pictures.
 - The clock at the bottom right opens messages from programs.
 
 ## Commands
@@ -83,6 +89,17 @@ line that starts with a space is not kept, and `history clear` forgets all.
 | Next window | Click it, or use the menu | Alt+Tab |
 | Close | The cross | Alt+F4 |
 
+### In programs
+
+| Action | Keyboard |
+|---|---|
+| Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V |
+| Take back, do again | Ctrl+Z, Ctrl+Y |
+| Select all | Ctrl+A |
+| Save, find (Notes) | Ctrl+S, Ctrl+F |
+| Rename, new folder (Files) | F2, Ctrl+N |
+| Picture of the screen | Print |
+
 Ctrl+Alt+Backspace ends the desktop if it ever stops reacting. The terminal without
 windows appears, and `desktop` opens it again.
 
@@ -107,3 +124,7 @@ its source code under the same licence. It comes without any warranty. See
 
 The typefaces Inter and Geist are used under the SIL Open Font License. Both licences
 are in `assets/fonts/source` and on the disk, next to the fonts in `/system/fonts`.
+
+Photos and the desktop read and write pictures with the Rust libraries `miniz_oxide`
+and `zune-jpeg`. Both can be used under the MIT licence, which is in `assets/libraries-LICENSE.txt` and
+on the disk.

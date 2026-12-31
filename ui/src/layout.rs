@@ -12,16 +12,40 @@ use crate::scene::{Fonts, Weight};
 pub const CONTROL: i32 = 34;
 pub const TOGGLE: (i32, i32) = (38, 22);
 const CARD_PADDING: i32 = 16;
+pub const ITEM: i32 = 36;
+/// Room at the right of a scrolling part, for its bar.
+const BAR: i32 = 12;
 
 pub struct Placed<'a, M> {
     pub area: Rect,
     pub element: &'a Element<M>,
+    /// The part of the window that shows it, inside of something that scrolls.
+    pub clip: Option<Rect>,
+}
+
+impl<M> Placed<'_, M> {
+    /// Whether a point is on the visible part.
+    pub fn is_at(&self, x: i32, y: i32) -> bool {
+        self.area.contains(x, y) && self.clip.is_none_or(|clip| clip.contains(x, y))
+    }
+}
+
+/// The part of a window that scrolls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Scrolling {
+    pub area: Rect,
+    /// Height of everything in it.
+    pub length: i32,
 }
 
 pub struct Layout<'a, 'f, M> {
     pub placed: Vec<Placed<'a, M>>,
     pub fonts: &'f mut Fonts,
     pub scale: i32,
+    /// How far the scrolling part is moved.
+    pub scrolled: i32,
+    pub scrolling: Option<Scrolling>,
+    pub clip: Option<Rect>,
 }
 
 /// Size and weight of a text, before scaling.
@@ -66,6 +90,10 @@ impl<'a, M> Layout<'a, '_, M> {
             Element::Slider { .. } => (160 * s, 20 * s),
             Element::Field { .. } => (200 * s, CONTROL * s),
             Element::Progress { .. } => (160 * s, 6 * s),
+            Element::Item { .. } => (160 * s, ITEM * s),
+            Element::Key { .. } => (48 * s, 44 * s),
+            Element::Number { size, .. } => (100 * s, i32::from(*size) * 13 / 10 * s),
+            Element::Graph { .. } => (160 * s, 96 * s),
             Element::Line => (0, s),
             Element::Space(size) => (size * s, size * s),
             Element::Fill => (0, 0),
@@ -87,7 +115,9 @@ impl<'a, M> Layout<'a, '_, M> {
                 }
                 (size.0 + 2 * padding * s, size.1 + 2 * padding * s)
             }
-            Element::Wide(child) => self.natural(child),
+            Element::Wide(child) | Element::Tall(child) => self.natural(child),
+            // It can become very small.
+            Element::Scroll(child) => (self.natural(child).0, 60 * s),
             Element::Card(child) => {
                 let (width, height) = self.natural(child);
                 (width + 2 * CARD_PADDING * s, height + 2 * CARD_PADDING * s)
@@ -99,8 +129,20 @@ impl<'a, M> Layout<'a, '_, M> {
         let s = self.scale;
         match element {
             Element::Fill | Element::Space(_) => return,
-            Element::Wide(child) => return self.place(child, area),
-            _ => self.placed.push(Placed { area, element }),
+            Element::Wide(child) | Element::Tall(child) => return self.place(child, area),
+            Element::Scroll(child) => {
+                let length = self.natural(child).1;
+                self.scrolled = self.scrolled.clamp(0, (length - area.height).max(0));
+                self.scrolling = Some(Scrolling { area, length });
+                let old = self.clip.replace(area);
+                let bar = if length > area.height { BAR * s } else { 0 };
+                let height = length.max(area.height);
+                let whole = Rect::new(area.x, area.y - self.scrolled, area.width - bar, height);
+                self.place(child, whole);
+                self.clip = old;
+                return;
+            }
+            _ => self.placed.push(Placed { area, element, clip: self.clip }),
         }
         match element {
             Element::Card(child) => self.place(child, area.inset(CARD_PADDING * s)),
@@ -128,7 +170,12 @@ impl<'a, M> Layout<'a, '_, M> {
                         size.0
                     };
                     let height = match child {
-                        Element::Card(_) | Element::Wide(_) | Element::Column { .. } => area.height,
+                        Element::Card(_)
+                        | Element::Wide(_)
+                        | Element::Tall(_)
+                        | Element::Scroll(_)
+                        | Element::Key { .. }
+                        | Element::Column { .. } => area.height,
                         _ => size.1.min(area.height),
                     };
                     let y = area.y + (area.height - height) / 2;
@@ -139,12 +186,16 @@ impl<'a, M> Layout<'a, '_, M> {
             Element::Column { gap, padding, children } => {
                 let area = area.inset(padding * s);
                 let gaps = gap * s * (children.len() as i32 - 1).max(0);
-                let heights: Vec<_> = children.iter().map(|child| self.natural(child).1).collect();
-                let fills = children.iter().filter(|c| matches!(c, Element::Fill)).count() as i32;
+                let mut height = |child: &Element<M>| match child {
+                    child if child.is_tall() => 0,
+                    child => self.natural(child).1,
+                };
+                let heights: Vec<_> = children.iter().map(&mut height).collect();
+                let fills = children.iter().filter(|child| child.is_tall()).count() as i32;
                 let rest = (area.height - gaps - heights.iter().sum::<i32>()).max(0);
                 let mut y = area.y;
                 for (child, height) in children.iter().zip(heights) {
-                    let height = if matches!(child, Element::Fill) { rest / fills } else { height };
+                    let height = if child.is_tall() { rest / fills } else { height };
                     // Controls with a natural width keep it. The rest is as wide
                     // as the column.
                     let width = match child {

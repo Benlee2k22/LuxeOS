@@ -7,16 +7,18 @@
 
 extern crate alloc;
 
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use luxe_desktop_protocol::{Cursor, PointerAction, Request, SERVICE};
+use luxe_desktop_protocol::{Cursor, LARGEST_CLIPBOARD, PointerAction, Request, SERVICE};
 use luxe_graphics::{Damage, Rect, Surface, Typeface};
+use luxe_sdk::abi::Key;
 use luxe_sdk::messages::{Channel, SharedPixels, Source, wait_any};
 use luxe_sdk::{Error, files, sleep, time};
-use luxe_ui::{App, Fonts, Input, Interface, Scene, Theme};
+use luxe_ui::{App, Clipboard, Fonts, Input, Interface, Scene, Theme};
 
-pub use luxe_desktop_protocol::{Event, PointerAction as Action};
+pub use luxe_desktop_protocol::{Content, Event, PointerAction as Action};
 
 /// Where the fonts of the system are.
 const FONTS: &str = "/system/fonts";
@@ -35,6 +37,7 @@ pub struct Window {
     /// What has been drawn since.
     damage: Damage,
     cursor: Cursor,
+    clipboard: Option<(Content, String)>,
 }
 
 impl Window {
@@ -50,6 +53,7 @@ impl Window {
             is_waiting: false,
             damage: Damage::new(),
             cursor: Cursor::Arrow,
+            clipboard: None,
         };
         let ((width, height), (min_width, min_height)) = (size, min);
         let (app, title) = (app.into(), title.into());
@@ -80,8 +84,8 @@ impl Window {
     /// `until`. After a change of size, everything has to be drawn again.
     pub fn next_event(&mut self, until: Option<u64>) -> Result<Option<Event>, Error> {
         loop {
-            let message = match self.channel.receive() {
-                Ok((message, _)) => message,
+            let (message, shared) = match self.channel.receive() {
+                Ok(message) => message,
                 Err(Error::NotReady) => {
                     if until.is_some_and(|until| time() >= until) {
                         return Ok(None);
@@ -102,6 +106,14 @@ impl Window {
                         self.resize(width, height)?;
                     }
                     return Ok(Some(Event::Configure { width, height, scale, active }));
+                }
+                Some(Event::Clipboard(content, size)) => {
+                    let shared = shared.map(SharedPixels::open).transpose()?;
+                    let text = shared.and_then(|shared| shared.text(size.max(0) as usize));
+                    if let Some(text) = text {
+                        self.clipboard = Some((content, text));
+                        return Ok(Some(Event::Clipboard(content, size)));
+                    }
                 }
                 Some(event) => return Ok(Some(event)),
                 // From a newer compositor.
@@ -171,6 +183,34 @@ impl Window {
         Ok(())
     }
 
+    /// Puts something on the clipboard.
+    pub fn copy(&self, content: Content, text: &str) -> Result<(), Error> {
+        let size = i32::try_from(text.len()).ok().filter(|size| *size <= LARGEST_CLIPBOARD);
+        let size = size.ok_or(Error::TooLarge)?;
+        let shared = SharedPixels::from_text(text)?;
+        self.channel.send(&Request::Copy(content, size).encode(), Some(&shared))
+    }
+
+    /// Asks for the clipboard. If there is something, `Event::Clipboard` comes
+    /// and [`Self::take_clipboard`] has it.
+    pub fn request_clipboard(&self) -> Result<(), Error> {
+        self.send(&Request::Paste, false)
+    }
+
+    pub fn take_clipboard(&mut self) -> Option<(Content, String)> {
+        self.clipboard.take()
+    }
+
+    /// Opens a file or folder with the program for it, or a program by its name.
+    pub fn open_path(&self, path: &str) -> Result<(), Error> {
+        self.send(&Request::Open(path.into()), false)
+    }
+
+    /// Says that the program will not close after all.
+    pub fn stay(&self) -> Result<(), Error> {
+        self.send(&Request::Stay, false)
+    }
+
     /// Tells the desktop to read its settings again.
     pub fn reload_desktop(&self) -> Result<(), Error> {
         self.send(&Request::Reload, false)
@@ -235,16 +275,48 @@ pub fn run<A: App>(
                     PointerAction::Press(0) => Input::Press(x, y),
                     PointerAction::Release(0) => Input::Release(x, y),
                     PointerAction::Leave => Input::Leave,
+                    PointerAction::Wheel(steps) => Input::Wheel(steps),
                     _ => continue,
                 },
+                Event::Clipboard(..) => {
+                    if let Some((_, text)) = window.take_clipboard() {
+                        let message = interface.paste(&app.view(), &text, &mut fonts);
+                        if let Some(message) = message.or_else(|| app.paste(&text)) {
+                            app.update(message);
+                        }
+                    }
+                    continue;
+                }
                 Event::Frame => continue,
             };
             let view = app.view();
-            let message = interface.handle(&view, input, &mut fonts);
+            let mut message = interface.handle(&view, input, &mut fonts);
+            match interface.take_clipboard() {
+                Some(Clipboard::Copy(text)) => window.copy(Content::Text, &text)?,
+                Some(Clipboard::Paste) => window.request_clipboard()?,
+                None if message.is_none() && !interface.is_typing(&view, &mut fonts) => {
+                    if let Input::Key(key, modifiers) = input {
+                        message = app.key(key, modifiers);
+                        if message.is_none() && key == Key::Control('v') {
+                            window.request_clipboard()?;
+                        }
+                    }
+                }
+                None => {}
+            }
             let is_text = interface.is_over_text(&view, &mut fonts);
             window.set_cursor(if is_text { Cursor::Text } else { Cursor::Arrow })?;
             if let Some(message) = message {
                 app.update(message);
+                if let Some(text) = app.take_copy() {
+                    window.copy(Content::Text, &text)?;
+                }
+                if let Some(path) = app.take_path() {
+                    window.open_path(&path)?;
+                }
+                if app.is_new_page() {
+                    interface.scroll_to_start();
+                }
                 if app.changes_desktop() {
                     window.reload_desktop()?;
                 }

@@ -160,6 +160,10 @@ pub const REPORT_DEVICES: u64 = 1;
 pub const REPORT_PROGRAMS: u64 = 2;
 /// The latest lines of the kernel log.
 pub const REPORT_LOG: u64 = 3;
+/// Numbers since the start: processors, microseconds passed, microseconds that
+/// all processors together were idle, memory in use and in total, bytes read
+/// from and written to the disk, free and total bytes for files.
+pub const REPORT_USAGE: u64 = 4;
 
 /// Only ask for the size.
 pub const CONSOLE_SIZE: u64 = 0;

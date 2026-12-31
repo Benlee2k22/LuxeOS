@@ -83,6 +83,23 @@ impl Bitmap {
         Some(Self::new(width as i32, height as i32, pixels))
     }
 
+    /// Makes a picture from red, green, blue and opacity of every pixel. Returns
+    /// `None` if there are not enough of them.
+    pub fn from_rgba(
+        width: i32,
+        height: i32,
+        pixels: impl Iterator<Item = [u8; 4]>,
+    ) -> Option<Self> {
+        let sides = 1..=LONGEST_SIDE as i32;
+        if !sides.contains(&width) || !sides.contains(&height) {
+            return None;
+        }
+        let count = width as usize * height as usize;
+        let mut all = Vec::with_capacity(count);
+        all.extend(pixels.take(count).map(premultiply));
+        (all.len() == count).then(|| Self::new(width, height, all))
+    }
+
     pub fn row(&self, y: i32) -> &[u32] {
         let start = y as usize * self.width as usize;
         &self.pixels[start..start + self.width as usize]
@@ -106,6 +123,20 @@ impl Bitmap {
             Rect::new(0, (self.height - part) / 2, self.width, part)
         };
         self.part_scaled(part, width, height)
+    }
+
+    /// A part of the picture in another size.
+    pub fn part(&self, part: Rect, width: i32, height: i32) -> Self {
+        let part = part.intersect(Rect::new(0, 0, self.width, self.height));
+        if part.is_empty() {
+            return Self::default();
+        }
+        self.part_scaled(part, width, height)
+    }
+
+    /// The pixels without transparency, on black.
+    pub fn opaque_pixels(&self) -> Vec<u32> {
+        self.pixels.iter().map(|pixel| pixel & 0xff_ff_ff).collect()
     }
 
     fn part_scaled(&self, part: Rect, width: i32, height: i32) -> Self {

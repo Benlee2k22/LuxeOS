@@ -18,10 +18,11 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    PrintScreen,
     Function(u8),
 }
 
-const NAMED: [Key; 14] = [
+const NAMED: [Key; 15] = [
     Key::Enter,
     Key::Backspace,
     Key::Tab,
@@ -36,6 +37,7 @@ const NAMED: [Key; 14] = [
     Key::End,
     Key::PageUp,
     Key::PageDown,
+    Key::PrintScreen,
 ];
 
 impl Key {

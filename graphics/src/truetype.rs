@@ -385,7 +385,9 @@ impl Typeface {
             if self.pictures.len() >= MOST_PICTURES {
                 self.pictures.clear();
             }
-            let glyph = self.find_glyph(c).unwrap_or(0);
+            // A tab is as wide as four spaces.
+            let is_tab = c == '\t';
+            let glyph = self.find_glyph(if is_tab { ' ' } else { c }).unwrap_or(0);
             let transform = Transform {
                 matrix: [1 << 14, 0, 0, 1 << 14],
                 shift: (0, 0),
@@ -396,7 +398,7 @@ impl Typeface {
             let mut path = Path::new();
             let whole = self.trace(glyph, transform, 0, &mut path).is_some();
             let mask = if whole { path.fill() } else { Mask::default() };
-            let advance = self.advance(glyph, size);
+            let advance = self.advance(glyph, size) * if is_tab { 4 } else { 1 };
             self.pictures.insert(key, Picture { mask, advance });
         }
         &self.pictures[&key]

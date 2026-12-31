@@ -21,6 +21,8 @@ members = [
     "sdk/abi",
     "terminal",
     "ui",
+    "userspace/calculator",
+    "userspace/pictures",
     "userspace/programs",
     "userspace/shell",
 ]
@@ -29,7 +31,7 @@ members = [
 default-members = ["scripts/xtask"]
 
 [workspace.package]
-version = "0.0.7"
+version = "0.0.8"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-only"
@@ -41,12 +43,14 @@ luxe-abi = { path = "sdk/abi" }
 luxe-acpi = { path = "architecture/acpi" }
 luxe-block = { path = "filesystem/block" }
 luxe-boot-protocol = { path = "bootloader/protocol" }
+luxe-calculator = { path = "userspace/calculator" }
 luxe-desktop-protocol = { path = "desktop/protocol" }
 luxe-fat32 = { path = "filesystem/fat32" }
 luxe-graphics = { path = "graphics" }
 luxe-keyboard = { path = "drivers/keyboard" }
 luxe-memory = { path = "memory" }
 luxe-mouse = { path = "drivers/mouse" }
+luxe-pictures = { path = "userspace/pictures" }
 luxe-pci = { path = "drivers/pci" }
 luxe-scheduler = { path = "scheduler" }
 luxe-sdk = { path = "sdk" }

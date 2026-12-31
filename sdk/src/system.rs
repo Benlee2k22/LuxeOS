@@ -14,6 +14,7 @@ pub enum Report {
     Devices = abi::REPORT_DEVICES,
     Programs = abi::REPORT_PROGRAMS,
     Log = abi::REPORT_LOG,
+    Usage = abi::REPORT_USAGE,
 }
 
 /// Returns a text about the system. `luxe_abi` describes the formats.
