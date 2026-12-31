@@ -1,13 +1,8 @@
-//! Virtio disks, made for virtual machines.
+//! What all virtio devices have in common.
 
-use alloc::boxed::Box;
-use alloc::vec::Vec;
-use core::sync::atomic::{Ordering, fence};
-
-use luxe_block::{BlockDevice, DiskError, SECTOR, check_range};
 use luxe_pci::{Device, VENDOR};
 
-use super::{Buffer, Disk, Problem, Registers, Signal, in_parts, read_config, wait_until};
+use super::{Buffer, PciPorts, Problem, Registers, read_config, wait_until};
 
 /// Common settings, by offset.
 const DEVICE_FEATURE_SELECT: u64 = 0x00;
@@ -29,182 +24,94 @@ const DRIVER: u8 = 2;
 const DRIVER_OK: u8 = 4;
 const FEATURES_OK: u8 = 8;
 
-/// Low half: the device can flush. High half: it follows version 1.
-const CAN_FLUSH: u32 = 1 << 9;
+/// In the high half of the features: the device follows version 1.
 const VERSION_1: u32 = 1;
-
-const READ: u32 = 0;
-const WRITE: u32 = 1;
-const FLUSH: u32 = 4;
-
-/// Layout of the control buffer. Three descriptors are enough for a request.
-const ENTRIES: u16 = 4;
-const AVAILABLE_AT: usize = 0x100;
-const USED_AT: usize = 0x200;
-const HEADER_AT: usize = 0x300;
-const RESULT_AT: usize = 0x320;
-const DATA_SIZE: usize = 64 * 1024;
-
-struct VirtioDisk {
-    notify: Registers,
-    control: Buffer,
-    data: Buffer,
-    signal: Signal,
-    sectors: u64,
-    can_flush: bool,
-    requests: u16,
-    /// A request got lost, so the state of the queue is unknown.
-    broken: bool,
-}
 
 /// Finds one of the register blocks that the device describes in its
 /// capabilities. Returns it with the value that follows the description.
 fn find_block(device: &Device, wanted: u8, size: u64) -> Result<(Registers, u32), Problem> {
-    let place = device.find_capability(&mut super::PciPorts, |_, kind, at| {
+    let place = device.find_capability(&mut PciPorts, |_, kind, at| {
         let [_, _, _, block] = read_config(device, at).to_le_bytes();
         let slot = read_config(device, at + 4) as u8;
         (kind == VENDOR && block == wanted)
             .then(|| (slot, read_config(device, at + 8), read_config(device, at + 16)))
     });
     let (slot, offset, extra) = place.ok_or("it only speaks an old version")?;
-    let base = device.memory(&mut super::PciPorts, slot).ok_or("it has no registers in memory")?;
+    let base = device.memory(&mut PciPorts, slot).ok_or("it has no registers in memory")?;
     Ok((Registers::at(base + u64::from(offset), size)?, extra))
 }
 
-pub fn start(device: &Device, disks: &mut Vec<Disk>) -> Result<(), Problem> {
-    device.enable(&mut super::PciPorts);
-    let (common, _) = find_block(device, 1, 0x38)?;
-    let (settings, _) = find_block(device, 4, 8)?;
-
-    common.write(STATUS, 0u8);
-    wait_until(|| common.read::<u8>(STATUS) == 0)?;
-    common.write(STATUS, ACKNOWLEDGED | DRIVER);
-    common.write(DEVICE_FEATURE_SELECT, 0u32);
-    let offered: u32 = common.read(DEVICE_FEATURE);
-    common.write(DEVICE_FEATURE_SELECT, 1u32);
-    if common.read::<u32>(DEVICE_FEATURE) & VERSION_1 == 0 {
-        return Err("it only speaks an old version");
-    }
-    let can_flush = offered & CAN_FLUSH != 0;
-    common.write(DRIVER_FEATURE_SELECT, 0u32);
-    common.write(DRIVER_FEATURE, offered & CAN_FLUSH);
-    common.write(DRIVER_FEATURE_SELECT, 1u32);
-    common.write(DRIVER_FEATURE, VERSION_1);
-    common.write(STATUS, ACKNOWLEDGED | DRIVER | FEATURES_OK);
-    if common.read::<u8>(STATUS) & FEATURES_OK == 0 {
-        return Err("it refused our settings");
-    }
-
-    let signal = Signal::connect(device);
-    let control = Buffer::new(0x1000)?;
-    common.write(QUEUE_SELECT, 0u16);
-    if common.read::<u16>(QUEUE_SIZE) < ENTRIES {
-        return Err("its queue is too short");
-    }
-    common.write(QUEUE_SIZE, ENTRIES);
-    common.write(QUEUE_VECTOR, 0u16);
-    // The standard only promises 32-bit access to these.
-    for (register, offset) in
-        [(QUEUE_DESCRIPTORS, 0), (QUEUE_AVAILABLE, AVAILABLE_AT), (QUEUE_USED, USED_AT)]
-    {
-        let address = control.address + offset as u64;
-        common.write(register, address as u32);
-        common.write(register + 4, (address >> 32) as u32);
-    }
-    let queue_offset = u64::from(common.read::<u16>(QUEUE_NOTIFY));
-    let (_, factor) = find_block(device, 2, 2)?;
-    let (all, _) = find_block(device, 2, queue_offset * u64::from(factor) + 2)?;
-    let notify = Registers { base: all.base + queue_offset * u64::from(factor), size: 2 };
-    common.write(QUEUE_ENABLE, 1u16);
-    common.write(STATUS, ACKNOWLEDGED | DRIVER | FEATURES_OK | DRIVER_OK);
-
-    let sectors = u64::from(settings.read::<u32>(0)) | u64::from(settings.read::<u32>(4)) << 32;
-    let disk = VirtioDisk {
-        notify,
-        control,
-        data: Buffer::new(DATA_SIZE)?,
-        signal,
-        sectors,
-        can_flush,
-        requests: 0,
-        broken: false,
-    };
-    disks.push(Disk { kind: "Virtio", device: Box::new(disk) });
-    Ok(())
+/// A device after both sides have agreed on what it can do.
+pub struct Transport {
+    device: Device,
+    common: Registers,
+    /// What only this kind of device has.
+    pub settings: Registers,
+    /// The low half of what both sides can do.
+    pub features: u32,
 }
 
-impl VirtioDisk {
-    fn describe(&self, index: u16, address: u64, length: usize, device_writes: bool, last: bool) {
-        let at = usize::from(index) * 16;
-        let flags = u16::from(!last) | u16::from(device_writes) << 1;
-        self.control.write(at, address);
-        self.control.write(at + 8, length as u32);
-        self.control.write(at + 12, flags);
-        self.control.write(at + 14, index + 1);
+impl Transport {
+    /// Resets a device and agrees on features. `wanted` are those that the driver
+    /// can use, by their bits in the low half.
+    pub fn open(device: &Device, wanted: u32) -> Result<Self, Problem> {
+        device.enable(&mut PciPorts);
+        let (common, _) = find_block(device, 1, 0x38)?;
+        let (settings, _) = find_block(device, 4, 8)?;
+        common.write(STATUS, 0u8);
+        wait_until(|| common.read::<u8>(STATUS) == 0)?;
+        common.write(STATUS, ACKNOWLEDGED | DRIVER);
+        common.write(DEVICE_FEATURE_SELECT, 0u32);
+        let features = common.read::<u32>(DEVICE_FEATURE) & wanted;
+        common.write(DEVICE_FEATURE_SELECT, 1u32);
+        if common.read::<u32>(DEVICE_FEATURE) & VERSION_1 == 0 {
+            return Err("it only speaks an old version");
+        }
+        common.write(DRIVER_FEATURE_SELECT, 0u32);
+        common.write(DRIVER_FEATURE, features);
+        common.write(DRIVER_FEATURE_SELECT, 1u32);
+        common.write(DRIVER_FEATURE, VERSION_1);
+        common.write(STATUS, ACKNOWLEDGED | DRIVER | FEATURES_OK);
+        if common.read::<u8>(STATUS) & FEATURES_OK == 0 {
+            return Err("it refused our settings");
+        }
+        Ok(Self { device: *device, common, settings, features })
     }
 
-    fn request(&mut self, kind: u32, sector: u64, bytes: usize) -> Result<(), DiskError> {
-        if self.broken {
-            return Err(DiskError::Failed);
+    /// Hands a queue to the device. `places` are the offsets of its three parts in
+    /// `memory`. Returns the register that announces new entries.
+    pub fn add_queue(
+        &self,
+        number: u16,
+        entries: u16,
+        vector: u16,
+        memory: &Buffer,
+        places: [usize; 3],
+    ) -> Result<Registers, Problem> {
+        let common = self.common;
+        common.write(QUEUE_SELECT, number);
+        if common.read::<u16>(QUEUE_SIZE) < entries {
+            return Err("its queue is too short");
         }
-        self.control.write(HEADER_AT, kind);
-        self.control.write(HEADER_AT + 4, 0u32);
-        self.control.write(HEADER_AT + 8, sector);
-        self.control.write(RESULT_AT, 0xffu8);
-        let control = self.control.address;
-        self.describe(0, control + HEADER_AT as u64, 16, false, false);
-        let mut next = 1;
-        if bytes > 0 {
-            self.describe(1, self.data.address, bytes, kind == READ, false);
-            next = 2;
+        common.write(QUEUE_SIZE, entries);
+        common.write(QUEUE_VECTOR, vector);
+        // The standard only promises 32-bit access to these.
+        let registers = [QUEUE_DESCRIPTORS, QUEUE_AVAILABLE, QUEUE_USED];
+        for (register, offset) in registers.into_iter().zip(places) {
+            let address = memory.address + offset as u64;
+            common.write(register, address as u32);
+            common.write(register + 4, (address >> 32) as u32);
         }
-        self.describe(next, control + RESULT_AT as u64, 1, true, true);
+        let place = u64::from(common.read::<u16>(QUEUE_NOTIFY));
+        let (_, factor) = find_block(&self.device, 2, 2)?;
+        let offset = place * u64::from(factor);
+        let (all, _) = find_block(&self.device, 2, offset + 2)?;
+        common.write(QUEUE_ENABLE, 1u16);
+        Ok(Registers { base: all.base + offset, size: 2 })
+    }
 
-        // Put the first descriptor into the ring, then move the ring forward.
-        let slot = usize::from(self.requests % ENTRIES);
-        self.control.write(AVAILABLE_AT + 4 + slot * 2, 0u16);
-        self.requests = self.requests.wrapping_add(1);
-        fence(Ordering::SeqCst);
-        self.control.write(AVAILABLE_AT + 2, self.requests);
-        fence(Ordering::SeqCst);
-        self.notify.write(0, 0u16);
-
-        let finished = || (self.control.read::<u16>(USED_AT + 2) == self.requests).then_some(());
-        if self.signal.wait(finished).is_none() {
-            self.broken = true;
-            return Err(DiskError::TimedOut);
-        }
-        fence(Ordering::SeqCst);
-        if self.control.read::<u8>(RESULT_AT) == 0 { Ok(()) } else { Err(DiskError::Failed) }
+    /// The driver is ready, so the device may start.
+    pub fn go(&self) {
+        self.common.write(STATUS, ACKNOWLEDGED | DRIVER | FEATURES_OK | DRIVER_OK);
     }
 }
-
-impl BlockDevice for VirtioDisk {
-    fn sectors(&self) -> u64 {
-        self.sectors
-    }
-
-    fn read(&mut self, first: u64, into: &mut [u8]) -> Result<(), DiskError> {
-        check_range(self.sectors, first, into.len())?;
-        in_parts(first, into.len(), DATA_SIZE, |sector, start, size| {
-            self.request(READ, sector, size)?;
-            self.data.copy_to(&mut into[start..start + size]);
-            Ok(())
-        })
-    }
-
-    fn write(&mut self, first: u64, from: &[u8]) -> Result<(), DiskError> {
-        check_range(self.sectors, first, from.len())?;
-        in_parts(first, from.len(), DATA_SIZE, |sector, start, size| {
-            self.data.copy_from(&from[start..start + size]);
-            self.request(WRITE, sector, size)
-        })
-    }
-
-    fn flush(&mut self) -> Result<(), DiskError> {
-        // A device without this command writes everything through at once.
-        if self.can_flush { self.request(FLUSH, 0, 0) } else { Ok(()) }
-    }
-}
-
-const _: () = assert!(DATA_SIZE.is_multiple_of(SECTOR));

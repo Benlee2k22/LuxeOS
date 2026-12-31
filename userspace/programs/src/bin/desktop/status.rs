@@ -17,6 +17,24 @@ pub struct Note {
     pub time: String,
 }
 
+/// Icon, title and explanation for the state of the network.
+pub fn network(status: Option<&luxe_web::Status>) -> (&'static str, &'static str, String) {
+    let (icon, title, text) = match status {
+        None => ("line-no-network", "No network", "No network card that Luxe OS knows".into()),
+        Some(status) if !status.has_cable => {
+            ("line-no-network", "No network", "The cable is not plugged in".into())
+        }
+        Some(status) => match status.address {
+            None => ("line-no-network", "Connecting", "Waiting for an address".into()),
+            Some((address, _)) => {
+                let address = alloc::format!("Address {}", luxe_web::Shown(address));
+                ("line-network", "Connected", address)
+            }
+        },
+    };
+    (icon, title, text)
+}
+
 /// Older messages are forgotten.
 pub const MOST_NOTES: usize = 5;
 
@@ -40,7 +58,7 @@ impl Status {
     pub fn draw(
         &self,
         surface: &mut Surface,
-        (date, notes): (&str, &Vec<Note>),
+        (date, notes, online): (&str, &Vec<Note>, Option<&luxe_web::Status>),
         fonts: &mut Fonts,
         icons: &mut Icons,
         shadow: &Shadow,
@@ -72,7 +90,8 @@ impl Status {
             let place = Rect { x: x + width - wide, width: wide, ..line(7) };
             design::label(surface, fonts, place, (Weight::Regular, size), quiet, time);
         };
-        row(y, Some("line-no-network"), "No network", "Luxe OS has no network driver yet", "");
+        let (icon, title, text) = network(online);
+        row(y, Some(icon), title, &text, "");
         row(
             y + u.px(ROW),
             Some("line-no-sound"),

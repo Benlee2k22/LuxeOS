@@ -124,8 +124,8 @@ logo comes from the owner's artwork. Do not redraw it.
 
 ## Honesty
 
-Only show what works. No icons for programs that do not exist. Network and sound
-show that there is no driver yet.
+Only show what works. No icons for programs that do not exist. The taskbar shows
+the real state of the network, and that there is no driver for sound yet.
 
 ## Parts of a window
 

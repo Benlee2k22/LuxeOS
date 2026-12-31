@@ -73,6 +73,17 @@ pub fn seconds_now() -> u64 {
     STARTED.load(Ordering::Relaxed) + timer::now() / 1_000_000
 }
 
+/// Sets the clock. The clock on the mainboard stays as it is, because other
+/// systems may use it as well.
+pub fn set_clock(seconds: u64) -> Result<()> {
+    // From 2020 to 2107, the last year that FAT32 knows.
+    if !(1_577_836_800..4_354_819_200).contains(&seconds) {
+        return Err(Error::BadValue);
+    }
+    STARTED.store(seconds - timer::now() / 1_000_000, Ordering::Relaxed);
+    Ok(())
+}
+
 /// Turns the errors of the filesystem into those that programs know.
 fn explain(error: luxe_fat32::Error) -> Error {
     use luxe_fat32::Error as E;

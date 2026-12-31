@@ -33,6 +33,11 @@
 | `drivers/pci/` | `luxe-pci` | PCI device search and settings, no unsafe code |
 | `filesystem/block/` | `luxe-block` | Disk interface, cache and partitions, no unsafe code |
 | `filesystem/fat32/` | `luxe-fat32` | FAT32, no unsafe code |
+| `networking/protocol/` | `luxe-network-protocol` | Messages between the network service and programs, no unsafe code |
+| `networking/stack/` | `luxe-network` | The work of the network service, clock and time zones, no unsafe code |
+| `networking/http/` | `luxe-http` | Web addresses, requests and answers, no unsafe code |
+| `networking/tls/` | `luxe-tls` | Encrypted connections, no unsafe code |
+| `networking/client/` | `luxe-web` | Connections and downloads for programs |
 | `scheduler/` | `luxe-scheduler` | Decides which thread runs next, no unsafe code |
 | `sdk/abi/` | `luxe-abi` | Numbers and rules of the system calls |
 | `sdk/` | `luxe-sdk` | What programs are written with |
@@ -51,7 +56,9 @@
 Other folders from the project plan are added when they get real contents.
 
 The kernel uses no third-party crates. The bootloader uses `uefi`, `luxe-pictures`
-uses `miniz_oxide` and `zune-jpeg`, and the build tool uses `fontdue` and `png`.
+uses `miniz_oxide` and `zune-jpeg`, and the build tool uses `fontdue` and `png`. The
+network service uses `smoltcp`, and HTTPS uses `rustls` with `rustls-rustcrypto` and
+`webpki-roots`. `scripts/licences.py` collects their licences.
 
 ## Virtual memory
 
@@ -149,6 +156,23 @@ and `fsck.fat`.
 - **Turning off.** The kernel ends all programs, flushes the disk, locks it for
   good and then uses the ACPI ports. The "off" value comes from the firmware's
   tables, without an interpreter for the firmware's own programs.
+
+## Network
+
+From bottom to top:
+
+1. **Drivers** in the kernel send and receive Ethernet frames. That is all the kernel
+   knows about the network.
+2. **The network service** (`networking`) is a normal program, and the only one that has
+   the card. It does everything else: ARP, DHCP, DNS, TCP and the time. Whatever
+   comes from outside is taken apart here, so a mistake cannot harm the kernel or
+   other programs. The kernel starts it, and starts it again if it ends.
+3. **Channels.** Every connection of a program is a channel to the service. Both sides
+   say how many bytes they can take, so a slow program holds up nobody else.
+4. **Encryption** happens in the program that wants it, not in the service. The service
+   only sees bytes that nobody can read.
+
+`/settings/network.txt` and `/settings/time-zone.txt` hold the settings.
 
 ## Windows
 

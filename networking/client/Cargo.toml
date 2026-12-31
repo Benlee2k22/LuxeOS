@@ -1,0 +1,26 @@
+[package]
+name = "luxe-web"
+description = "Connections and downloads for programs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+test = false
+bench = false
+doctest = false
+
+[dependencies]
+getrandom.workspace = true
+luxe-abi.workspace = true
+luxe-http.workspace = true
+luxe-network = { workspace = true }
+luxe-network-protocol.workspace = true
+luxe-sdk.workspace = true
+luxe-tls.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,17 @@
+[package]
+name = "luxe-network"
+description = "The work of the network service: addresses, names and connections"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+luxe-abi.workspace = true
+luxe-network-protocol.workspace = true
+smoltcp.workspace = true
+
+[lints]
+workspace = true

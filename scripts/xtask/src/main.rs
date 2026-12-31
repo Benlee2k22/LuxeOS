@@ -7,6 +7,7 @@ mod boot_test;
 mod fonts;
 mod image;
 mod logo;
+mod network_test;
 mod pictures;
 mod qemu;
 mod qmp;
@@ -24,7 +25,8 @@ Usage: cargo xtask <command>
   run         Build Luxe OS and start it in QEMU. Files you save are kept
   build       Build the bootable disk image, build/luxe-os.img
   virtualbox  Build a disk and machine for VirtualBox
-  test        Boot automatically, check the results and save screenshots
+  test        Boot automatically, check the results and save screenshots.
+              'test network' only tests the network
   check       Run the unit tests and the linter
   fonts       Rebuild the bitmap fonts in assets/fonts
   logo        Rebuild the logo pictures from assets/logo/luxe-os.png
@@ -65,6 +67,7 @@ fn dispatch(arguments: &[String]) -> Result<()> {
             build_image(&[], First::Desktop)?;
             virtualbox::create(image::create(&contents(First::Desktop)?)?).map(|_| ())
         }
+        "test" if rest == ["network"] => network_test::run(),
         "test" => boot_test::run(),
         "check" => check(),
         "fonts" => fonts::generate(),
@@ -107,7 +110,7 @@ fn target_folder() -> PathBuf {
 }
 
 /// The programs that go on the disk image, from `userspace/programs`.
-const PROGRAMS: [&str; 33] = [
+const PROGRAMS: [&str; 38] = [
     "calculator",
     "check",
     "copy",
@@ -117,6 +120,7 @@ const PROGRAMS: [&str; 33] = [
     "delete",
     "desktop",
     "devices",
+    "download",
     "echo",
     "files",
     "find",
@@ -124,9 +128,13 @@ const PROGRAMS: [&str; 33] = [
     "gallery",
     "list",
     "log",
+    "lookup",
     "move",
+    "network",
+    "networking",
     "notes",
     "photos",
+    "ping",
     "primes",
     "programs",
     "restart",
@@ -271,14 +279,18 @@ fn check() -> Result<()> {
         "luxe-desktop-protocol",
         "luxe-fat32",
         "luxe-graphics",
+        "luxe-http",
         "luxe-keyboard",
         "luxe-memory",
         "luxe-mouse",
+        "luxe-network",
+        "luxe-network-protocol",
         "luxe-pci",
         "luxe-pictures",
         "luxe-scheduler",
         "luxe-shell",
         "luxe-terminal",
+        "luxe-tls",
         "luxe-ui",
         "luxe-window-manager",
         "xtask",

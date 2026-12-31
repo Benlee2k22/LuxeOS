@@ -11,9 +11,9 @@ A phase is done when its features work in a real boot and the tests pass.
 | 5 | Command line | Done |
 | 6 | Graphics engine | Done |
 | 7 | Desktop environment | Done |
-| 8 | Native applications | Done, waiting for review |
-| 9 | Networking | Next |
-| 10 | Package management | Planned |
+| 8 | Native applications | Done |
+| 9 | Networking | Done, waiting for review |
+| 10 | Package management | Next |
 | 11 | Physical hardware | Planned |
 | 12 | Installer | Planned |
 | 13 | Application compatibility | Planned |
@@ -117,17 +117,32 @@ Tabs and themes are not planned for a certain phase yet.
 
 The Task Manager does not show the graphics processor, network, temperatures, services
 or programs that start by themselves, because Luxe OS has none of these yet or cannot
-read them. A disk repair tool moves to Phase 12, and time zones to Phase 9, where the
-clock can also be set over the network.
+read them. A disk repair tool moves to Phase 12, and time zones to Phase 9.
 
 ## Phase 9: networking
 
-1. Network cards of QEMU and VirtualBox (virtio, Intel E1000)
-2. Ethernet, ARP, IPv4, ICMP and DHCP
-3. UDP, DNS and TCP
-4. Sockets for programs, with a rule for who may use them
-5. Commands: network, ping and download
-6. Network page in Settings, and a real status in the taskbar
-7. Time over the network, and time zones
+- [x] Drivers for the network cards of virtual machines: virtio, and Intel 8254x as
+      in VirtualBox, and 82574L
+- [x] A network service outside of the kernel, which starts again if it fails
+- [x] Ethernet, ARP, IPv4, ICMP, UDP and TCP, with the library `smoltcp`
+- [x] Addresses from the router (DHCP) or chosen by hand, and names (DNS)
+- [x] Connections, questions and downloads for programs
+- [x] HTTP, and HTTPS with checked certificates
+- [x] Commands: network, ping, lookup and download
+- [x] Network page in Settings, and the real state in the taskbar and Task Manager
+- [x] Time from the internet, and time zones with summer time
+- [ ] Tried in VirtualBox on the owner's PC
+
+Wi-Fi and network cards of real computers belong to Phase 11. IPv6 and accepting
+connections from outside follow when something needs them.
+
+## Phase 10: package management
+
+1. A format for packages, with signatures
+2. Installing, removing and updating programs
+3. A repository, for example on GitHub
+4. System updates that can be taken back
+5. Luxe Store, the program for all of this
+6. Rules for what a program may do, such as using the network or all files
 
 Later phases follow the project brief and get a detailed list when they start.

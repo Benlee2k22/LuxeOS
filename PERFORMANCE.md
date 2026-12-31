@@ -11,6 +11,48 @@ Only real measurements go in this file, with the setup they came from.
 | Base installation | below 3 GB | No installer yet |
 | Boot time | below 5 s on suitable hardware | Not measured on hardware |
 
+## 0.0.9 (31 December 2026)
+
+Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.
+
+| Machine | Firmware | Bootloader | Kernel |
+|---|---|---|---|
+| 512 MB, 2 CPUs, 1280×800, virtio | 1292 ms | 26 ms | 440 ms |
+| 128 MB, 1 CPU, 1024×768, SATA | 1456 ms | 20 ms | 433 ms |
+| 6 GB, 4 CPUs, 1920×1080, NVMe | 470 ms | 12 ms | 348 ms |
+| 512 MB, 2 CPUs, 2880×1800, SATA | 1141 ms | 44 ms | 446 ms |
+
+Downloading 3 MB from the same computer, saved to the disk:
+
+| Card | HTTP | HTTPS |
+|---|---|---|
+| virtio | 0.3 s | 0.4 s |
+| Intel 82540EM | 0.2 to 0.3 s | 0.4 s |
+| Intel 82574L | 0.3 s | 0.4 s |
+
+These times are rounded to tenths of a second, and nothing is known about real cards or
+the internet yet.
+
+- Idle in the terminal with a virtio card: 99.98% of the time asleep, 3 wake-ups in two
+  seconds. With an Intel 82540EM, which has to be asked: 99.8 to 99.9%, 100 wake-ups.
+- One picture of the desktop at 1280×800 took 9.6 ms on average and 39 ms at most, over
+  254 pictures.
+- `download` has 1,730 KB, almost all of it for encryption. The network service has
+  183 KB, `ping` 45 KB.
+
+Reliability:
+
+- 60 starts out of 60 passed all checks with an Intel card: 12 each with 1, 2, 4, 8 and
+  16 processors. 25 more with one processor passed although they were stopped in the
+  middle.
+- 24 downloads of 3 MB in a row, with names, pings and errors in between: all of them
+  worked, and memory in use stayed between 13.2 and 13.3 MB. Afterwards the network service was
+  stopped six times.
+- Three soak tests with random mouse movements, clicks and keys on the desktop with a
+  network card. No program failed.
+- The network code read 60,000 rounds of damaged and random frames in a unit test. The
+  encryption noticed every wrong bit that changed the contents.
+
 ## 0.0.8 (31 December 2026)
 
 Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.

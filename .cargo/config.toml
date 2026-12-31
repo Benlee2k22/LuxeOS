@@ -3,4 +3,12 @@ xtask = "run --quiet --release --package xtask --"
 
 # The kernel is linked at a fixed address in the top 2 GiB of the address space.
 [target.x86_64-unknown-none]
-rustflags = ["-C", "relocation-model=static", "-C", "code-model=kernel"]
+rustflags = [
+    "-C",
+    "relocation-model=static",
+    "-C",
+    "code-model=kernel",
+    # Random numbers for the encryption come from `luxe-tls`, which asks the kernel.
+    "--cfg",
+    'getrandom_backend="custom"',
+]

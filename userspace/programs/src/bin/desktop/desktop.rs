@@ -15,6 +15,7 @@ use luxe_sdk::streams::{ERRORS, pipe};
 use luxe_sdk::{Error, files, system, time};
 use luxe_ui::design::{self, BLUR, time as length};
 use luxe_ui::{Fonts, Weight};
+use luxe_web::Watcher;
 use luxe_window_manager::{Manager, Outcome, Part, Place, WindowId};
 
 use crate::client::Client;
@@ -25,7 +26,7 @@ use crate::menu::{Choice, Menu};
 use crate::pointer::{Pointer, Shape};
 use crate::shortcuts::{self, Grid};
 use crate::start::{Hit, Start};
-use crate::status::{MOST_NOTES, Note, Status};
+use crate::status::{self, MOST_NOTES, Note, Status};
 use crate::taskbar::{Contents, Item, Taskbar};
 
 /// Shortest time between two pictures, in microseconds. Enough for screens
@@ -89,6 +90,11 @@ pub struct Desktop {
     status: Option<Status>,
     notes: Vec<Note>,
     has_news: bool,
+    /// Tells about changes of the network. Missing without a card.
+    watcher: Option<Watcher>,
+    network: Option<luxe_web::Status>,
+    /// When to look for the network service again.
+    next_try: u64,
     is_locked: bool,
     /// Icons on the desktop.
     selected: Option<usize>,
@@ -160,6 +166,9 @@ impl Desktop {
             status: None,
             notes: Vec::new(),
             has_news: false,
+            watcher: None,
+            network: None,
+            next_try: 0,
             is_locked: false,
             selected: None,
             hovered_icon: None,
@@ -216,6 +225,7 @@ impl Desktop {
             self.remove_gone();
             self.check_programs();
             self.check_leaving();
+            self.check_network();
             self.check_time();
             self.follow_changes();
 
@@ -233,6 +243,9 @@ impl Desktop {
                 continue;
             }
             let mut until = self.next_minute;
+            if self.watcher.is_none() {
+                until = until.min(self.next_try);
+            }
             if !self.damage.is_empty() {
                 until = until.min(next_picture);
             }
@@ -241,6 +254,7 @@ impl Desktop {
             let mut sources: Vec<&dyn Source> = vec![&self.screen, &self.listener];
             sources.extend(self.clients.iter().map(|client| &client.channel as &dyn Source));
             sources.extend(self.programs.iter().map(|(_, program)| program as &dyn Source));
+            sources.extend(self.watcher.as_ref().map(|watcher| watcher as &dyn Source));
             wait_any(&sources, Some(until))?;
         }
         Ok(())
@@ -375,6 +389,39 @@ impl Desktop {
     }
 
     /// Changes the clock when a minute is over, and shows a tooltip.
+    /// Follows the network service, which can start later or again.
+    fn check_network(&mut self) {
+        let now = time();
+        if self.watcher.is_none() && now >= self.next_try {
+            self.watcher = Watcher::open().ok();
+            // It starts at the same time as the desktop. After that, a computer
+            // without a card does not need many looks.
+            self.next_try = now + if now < 30_000_000 { 1_000_000 } else { 60_000_000 };
+        }
+        let Some(watcher) = &self.watcher else { return };
+        let new = match watcher.next() {
+            Ok(None) => return,
+            Ok(status) => status,
+            Err(_) => {
+                self.watcher = None;
+                self.next_try = now + 2_000_000;
+                None
+            }
+        };
+        let is_clock_set = |status: &Option<luxe_web::Status>| {
+            status.as_ref().is_some_and(|status| status.is_clock_set)
+        };
+        if is_clock_set(&new) && !is_clock_set(&self.network) {
+            // The time may have jumped.
+            self.next_minute = 0;
+        }
+        self.network = new;
+        self.damage.add(self.taskbar.place(Item::Network));
+        if let Some(status) = &self.status {
+            self.damage.add(status.area);
+        }
+    }
+
     fn check_time(&mut self) {
         let now = time();
         if now >= self.next_minute {
@@ -390,7 +437,7 @@ impl Desktop {
                 Some(Item::App(index)) => self.apps.get(index).map(|app| app.name.clone()),
                 Some(Item::Start) => Some("Start".into()),
                 Some(Item::Search) => Some("Search".into()),
-                Some(Item::Network) => Some("No network yet".into()),
+                Some(Item::Network) => Some(status::network(self.network.as_ref()).1.into()),
                 Some(Item::Sound) => Some("No sound yet".into()),
                 _ => None,
             };
@@ -1484,6 +1531,7 @@ impl Desktop {
             clock: &self.clock,
             start_is_open: self.start.is_some(),
             panel_is_open: self.status.is_some(),
+            network: status::network(self.network.as_ref()).0,
             has_news: self.has_news,
         };
         let is_shown = |target| !self.ghosts.iter().any(|ghost| ghost.hides(target));
@@ -1492,7 +1540,8 @@ impl Desktop {
             start.draw(surface, fonts, icons, shadow, glass);
         }
         if let Some(status) = self.status.as_ref().filter(|_| is_shown(Target::Status)) {
-            status.draw(surface, (&self.date, &self.notes), fonts, icons, shadow, glass);
+            let contents = (&*self.date, &self.notes, self.network.as_ref());
+            status.draw(surface, contents, fonts, icons, shadow, glass);
         }
         let now = time();
         for ghost in

@@ -5,7 +5,7 @@ The owner works on Windows. Tagline: "More performance. Less noise."
 
 ## Status
 
-Phases 1 to 8 are complete at version 0.0.8. **Do not start Phase 9 until the
+Phases 1 to 9 are complete at version 0.0.9. **Do not start Phase 10 until the
 owner says so.** The task list for it is in ROADMAP.md.
 
 The owner tests in VirtualBox 7.2 on Windows (Ryzen 7 3700X). After each update,
@@ -95,6 +95,13 @@ allowed pushing finished phases to `main`.
 - A window that has something to save must answer a wish to close: end, or call
   `window.stay()`. Otherwise shutting down waits for a minute.
 - Picture files and the clipboard come from anywhere. Never trust sizes in them.
+- Everything from the network is hostile. Parse it only in the network service or in
+  the program that asked, never in the kernel, and give every length a limit.
+- After every step in `luxe-network`, something else can be ready. Call `poll` again when
+  it says so, with a new time, or events stay unnoticed for seconds.
+- `rustls` must see the bytes of a record again until it says how many to discard. Do
+  not clear them after an error, or it panics.
+- QEMU's `-nic` gives virtio cards no interrupts. Use `-netdev` and `-device`.
 - Interrupt handlers must not allocate memory or draw.
 - The `input-test` build copies the screen to the log as lines with `screen:`.
 - Never log typed text outside the `input-test` feature. It is private.

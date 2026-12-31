@@ -1,0 +1,21 @@
+[package]
+name = "luxe-tls"
+description = "Encrypted connections, checked with certificates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+luxe-http.workspace = true
+rustls.workspace = true
+rustls-rustcrypto.workspace = true
+webpki-roots.workspace = true
+
+[dev-dependencies]
+rustls = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

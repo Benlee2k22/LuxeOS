@@ -8,12 +8,12 @@ use core::sync::atomic::Ordering;
 
 use luxe_abi::{self as abi, Error, Info, Kind};
 
-use crate::arch::percpu;
+use crate::arch::{cpu, percpu};
 use crate::channels::{self, Message};
 use crate::files::{self, File, Opened};
 use crate::memory::SharedMemory;
 use crate::process::{self, Ending, Handle, Item, Launch, Process, StartError};
-use crate::{console, power, reports, sched, screen, streams, timer};
+use crate::{console, network, power, reports, sched, screen, streams, timer};
 
 /// Most bytes that one call moves to or from a file.
 const LARGEST_PIECE: u64 = 256 * 1024;
@@ -93,7 +93,7 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
                 Item::Shared(shared) => {
                     info = Info { size: shared.size(), modified: 0, kind: Kind::Memory };
                 }
-                Item::Listener(_) | Item::Channel(_) | Item::Screen(_) => {
+                Item::Listener(_) | Item::Channel(_) | Item::Screen(_) | Item::Network(_) => {
                     info.kind = Kind::Channel;
                 }
             }
@@ -181,6 +181,15 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
         }
         abi::SEND => {
             let handle = process.handle(a)?;
+            if let Item::Network(card) = &handle.item {
+                if c > abi::LONGEST_FRAME as u64 {
+                    return Err(Error::BadValue);
+                }
+                let mut frame = files::buffer(c as usize)?;
+                process.read(b, &mut frame)?;
+                card.send(&frame)?;
+                return Ok(0);
+            }
             let Item::Channel(channel) = &handle.item else { return Err(Error::WrongKind) };
             if c > abi::LONGEST_MESSAGE as u64 {
                 return Err(Error::BadValue);
@@ -198,6 +207,28 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
             process.write(a, &memory.screen.to_bytes())?;
             return process.add_handle(Handle::new(Item::Screen(owner), false));
         }
+        abi::TAKE_NETWORK => {
+            let owner = network::take()?;
+            return process.add_handle(Handle::new(Item::Network(owner), true));
+        }
+        abi::NETWORK_STATE => {
+            let handle = process.handle(a)?;
+            let Item::Network(card) = &handle.item else { return Err(Error::WrongKind) };
+            process.write(b, &card.state()?.to_bytes())?;
+        }
+        abi::RANDOM => {
+            if b > abi::MOST_RANDOM as u64 {
+                return Err(Error::BadValue);
+            }
+            let mut bytes = [0; abi::MOST_RANDOM];
+            let bytes = &mut bytes[..b as usize];
+            for piece in bytes.chunks_mut(8) {
+                let value = cpu::random().ok_or(Error::NotFound)?;
+                piece.copy_from_slice(&value.to_ne_bytes()[..piece.len()]);
+            }
+            process.write(a, bytes)?;
+        }
+        abi::SET_DATE => files::set_clock(a)?,
         _ => return Err(Error::UnknownCall),
     }
     Ok(0)
@@ -385,6 +416,15 @@ fn receive(process: &Process, handle: u64, b: u64, c: u64, d: u64) -> Result<u64
     let handle = process.handle(handle)?;
     let message = match &handle.item {
         Item::Channel(channel) => channel.receive(usize::try_from(c).unwrap_or(usize::MAX))?,
+        Item::Network(card) => {
+            if c < abi::LONGEST_FRAME as u64 {
+                return Err(Error::BadValue);
+            }
+            let mut frame = [0; abi::LONGEST_FRAME];
+            let length = card.receive(&mut frame)?;
+            process.write(b, &frame[..length])?;
+            return Ok(length as u64);
+        }
         Item::Screen(owner) => {
             if c < abi::InputEvent::SIZE as u64 {
                 return Err(Error::BadValue);
@@ -423,6 +463,7 @@ fn wait_any(process: &Process, address: u64, count: u64, until: u64) -> Result<u
             Item::Channel(channel) => Ok(channel.changed()),
             Item::Listener(listener) => Ok(listener.changed()),
             Item::Screen(owner) => Ok(owner.changed()),
+            Item::Network(card) => Ok(card.changed()),
             Item::Reader(reader) => Ok(reader.changed()),
             Item::Process(program) => Ok(program.watchers()),
             _ => Err(Error::WrongKind),
@@ -433,6 +474,7 @@ fn wait_any(process: &Process, address: u64, count: u64, until: u64) -> Result<u
             Item::Channel(channel) => channel.is_ready(),
             Item::Listener(listener) => listener.is_ready(),
             Item::Screen(owner) => owner.is_ready(),
+            Item::Network(card) => card.is_ready(),
             Item::Reader(reader) => reader.is_ready(),
             Item::Process(program) => program.is_over(),
             _ => false,

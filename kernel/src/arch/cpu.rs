@@ -63,6 +63,28 @@ pub fn init() {
     }
 }
 
+/// A random number from the processor. `None` if it has no source of chance.
+pub fn random() -> Option<u64> {
+    const HAS_RANDOM: u32 = 1 << 30;
+    if __cpuid(1).ecx & HAS_RANDOM == 0 {
+        return None;
+    }
+    // It can run dry for a moment. Intel recommends ten tries.
+    for _ in 0..10 {
+        let (value, is_good): (u64, u8);
+        // SAFETY: the instruction exists and only changes these registers.
+        unsafe {
+            asm!("rdrand {}", "setc {}", out(reg) value, out(reg_byte) is_good,
+                options(nomem, nostack));
+        }
+        // Some processors have been seen to answer only ones after a fault.
+        if is_good != 0 && value != u64::MAX {
+            return Some(value);
+        }
+    }
+    None
+}
+
 pub struct Cpu {
     vendor: [u8; 12],
     brand: [u8; 48],

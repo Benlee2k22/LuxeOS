@@ -37,6 +37,21 @@ pub fn date() -> Date {
     Date::from_seconds(harmless(abi::DATE, [0; 4]).unwrap_or(0))
 }
 
+/// Sets the clock of the computer until the next start, in local time.
+pub fn set_date(seconds: u64) -> Result<(), Error> {
+    harmless(abi::SET_DATE, [seconds, 0, 0, 0]).map(|_| ())
+}
+
+/// Fills a buffer with bytes that nobody can guess.
+pub fn random(into: &mut [u8]) -> Result<(), Error> {
+    for piece in into.chunks_mut(abi::MOST_RANDOM) {
+        let values = [piece.as_mut_ptr() as u64, piece.len() as u64, 0, 0];
+        // SAFETY: the kernel only writes into the buffer.
+        unsafe { call(abi::RANDOM, values) }?;
+    }
+    Ok(())
+}
+
 /// How the console hands over what is typed.
 #[derive(Clone, Copy)]
 #[repr(u64)]

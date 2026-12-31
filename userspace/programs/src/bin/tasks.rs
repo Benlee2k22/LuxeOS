@@ -59,6 +59,8 @@ struct Usage {
     memory_total: u64,
     read: u64,
     written: u64,
+    received: u64,
+    sent: u64,
     files_free: u64,
     files_total: u64,
 }
@@ -73,8 +75,8 @@ struct Tasks {
     problem: String,
     programs: Vec<Program>,
     last: Usage,
-    /// Bytes read and written in the last second.
-    rates: (u64, u64),
+    /// Bytes read, written, received and sent in the last second.
+    rates: [u64; 4],
     processor: Vec<i32>,
     memory: Vec<i32>,
     system: Vec<(String, String)>,
@@ -97,6 +99,8 @@ fn usage() -> Usage {
         memory_total: value("memory total").max(1),
         read: value("disk read"),
         written: value("disk written"),
+        received: value("network received"),
+        sent: value("network sent"),
         files_free: value("files free"),
         files_total: value("files total"),
     }
@@ -134,8 +138,9 @@ impl Tasks {
                 is_needed: name == "desktop",
             });
         }
-        // The first program starts the desktop and everything else.
-        if let Some(first) = self.programs.iter_mut().min_by_key(|program| program.id) {
+        // The first shell starts the desktop and everything else.
+        let shells = self.programs.iter_mut().filter(|program| program.name == "shell");
+        if let Some(first) = shells.min_by_key(|program| program.id) {
             first.is_needed = true;
         }
         match self.order {
@@ -151,7 +156,12 @@ impl Tasks {
             let idle = now.idle.saturating_sub(last.idle) * 1000 / (passed * now.processors);
             remember(&mut self.processor, 1000 - idle.min(1000) as i32);
             let rate = |new: u64, old: u64| new.saturating_sub(old) * SECOND / passed;
-            self.rates = (rate(now.read, last.read), rate(now.written, last.written));
+            self.rates = [
+                rate(now.read, last.read),
+                rate(now.written, last.written),
+                rate(now.received, last.received),
+                rate(now.sent, last.sent),
+            ];
         }
         remember(&mut self.memory, (now.memory_used * 1000 / now.memory_total) as i32);
         if self.page == 2 {
@@ -292,8 +302,8 @@ impl Tasks {
         let seconds = last.time / SECOND;
         let running = format!("{}:{:02}:{:02}", seconds / 3600, seconds / 60 % 60, seconds % 60);
         let facts = row(vec![
-            fact("Disk reads", format!("{}/s", size(self.rates.0))),
-            fact("Disk writes", format!("{}/s", size(self.rates.1))),
+            fact("Disk reads", format!("{}/s", size(self.rates[0]))),
+            fact("Disk writes", format!("{}/s", size(self.rates[1]))),
             fact(
                 "Free for files",
                 match last.files_total {
@@ -301,8 +311,13 @@ impl Tasks {
                     _ => size(last.files_free),
                 },
             ),
+        ]);
+        let more = row(vec![
+            fact("Network receives", format!("{}/s", size(self.rates[2]))),
+            fact("Network sends", format!("{}/s", size(self.rates[3]))),
             fact("Running for", running),
         ]);
+        let facts = Element::Column { gap: 12, padding: 0, children: vec![facts, more] };
         vec![
             graph("Processor", busy, processors, &self.processor),
             graph("Memory", used, memory, &self.memory),
@@ -339,6 +354,7 @@ fn remember(values: &mut Vec<i32>, new: i32) {
 fn friendly(installed: &[Installed], program: &str) -> String {
     match installed.iter().find(|app| app.program == program) {
         Some(app) => app.name.clone(),
+        None if program == "networking" => "Network".into(),
         None => {
             let mut letters = program.chars();
             let first = letters.next().map(|c| c.to_ascii_uppercase());
@@ -416,7 +432,7 @@ fn main() {
         problem: String::new(),
         programs: Vec::new(),
         last: Usage::default(),
-        rates: (0, 0),
+        rates: [0; 4],
         processor: Vec::new(),
         memory: Vec::new(),
         system: Vec::new(),

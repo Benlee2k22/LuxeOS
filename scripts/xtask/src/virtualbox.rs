@@ -169,7 +169,9 @@ fn settings(log: &Path) -> String {
         </Controllers>
       </USB>
       <Network>
-        <Adapter slot="0" enabled="false"/>
+        <Adapter slot="0" enabled="true" type="82540EM">
+          <NAT/>
+        </Adapter>
       </Network>
       <UART>
         <Port slot="0" enabled="true" IOBase="0x3f8" IRQ="4" path="{log}" hostMode="RawFile"/>

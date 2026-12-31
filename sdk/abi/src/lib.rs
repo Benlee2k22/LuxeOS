@@ -9,12 +9,14 @@
 mod date;
 mod files;
 mod input;
+mod network;
 mod screen;
 mod start;
 
 pub use date::Date;
 pub use files::{Info, Kind};
 pub use input::{InputEvent, Key, Modifiers};
+pub use network::CardState;
 pub use screen::Screen;
 pub use start::Start;
 
@@ -144,6 +146,24 @@ pub const WAIT_ANY: u64 = 38;
 /// the program from outside.
 pub const TAKE_SCREEN: u64 = 39;
 
+// The network, chance and the clock.
+
+/// Takes over the network card. Returns a handle. `SEND` and `RECEIVE` move one
+/// Ethernet frame each, and `WAIT_ANY` waits for one.
+pub const TAKE_NETWORK: u64 = 40;
+/// Describes the network card. Values: handle, address for a `CardState`.
+pub const NETWORK_STATE: u64 = 41;
+/// Fills memory with random bytes that nobody can guess. Values: address and
+/// length, `MOST_RANDOM` at most. Fails with `Error::NotFound` if the processor
+/// has no source of chance.
+pub const RANDOM: u64 = 42;
+/// Sets the clock until the next start. Values: the seconds that `DATE` returns.
+pub const SET_DATE: u64 = 43;
+
+/// Most bytes in an Ethernet frame, without its checksum.
+pub const LONGEST_FRAME: usize = 1514;
+pub const MOST_RANDOM: usize = 256;
+
 pub const NO_HANDLE: u64 = u64::MAX;
 pub const FOREVER: u64 = u64::MAX;
 pub const LONGEST_MESSAGE: usize = 1024;
@@ -162,7 +182,7 @@ pub const REPORT_PROGRAMS: u64 = 2;
 pub const REPORT_LOG: u64 = 3;
 /// Numbers since the start: processors, microseconds passed, microseconds that
 /// all processors together were idle, memory in use and in total, bytes read
-/// from and written to the disk, free and total bytes for files.
+/// from and written to the disk, received from and sent to the network, free and total bytes for files.
 pub const REPORT_USAGE: u64 = 4;
 
 /// Only ask for the size.

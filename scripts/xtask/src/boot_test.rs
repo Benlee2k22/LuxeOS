@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use crate::qemu::{self, Machine};
 use crate::qmp::Qmp;
 use crate::sparse::SparseDisk;
-use crate::{First, Result, build_image, contents, image, output};
+use crate::{First, Result, build_image, contents, image, network_test, output};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 const KERNEL_START: u64 = 0xffff_ffff_8000_0000;
@@ -25,17 +25,17 @@ impl Drop for Running {
 }
 
 /// The kernel writes this when start-up is over.
-const READY: &str = "waiting for events";
+pub const READY: &str = "waiting for events";
 
 /// Receives the control connection and the path of the serial log.
-type Actions = fn(&mut Qmp, &Path) -> Result<()>;
+type Actions<'a> = &'a dyn Fn(&mut Qmp, &Path) -> Result<()>;
 
 fn no_actions(_: &mut Qmp, _: &Path) -> Result<()> {
     Ok(())
 }
 
-struct Report {
-    log: String,
+pub struct Report {
+    pub log: String,
     registers: String,
     picture: Picture,
 }
@@ -54,6 +54,7 @@ pub fn run() -> Result<()> {
                 size: (1024, 768),
                 disk: "ide-hd",
                 chipset: "pc",
+                network: Some("e1000"),
                 ..Default::default()
             },
         ),
@@ -65,14 +66,18 @@ pub fn run() -> Result<()> {
                 cpus: 4,
                 size: (1920, 1080),
                 disk: "nvme,serial=luxe",
+                network: Some("e1000e"),
                 ..Default::default()
             },
         ),
         // High-resolution screen, drawn at double size, and a SATA disk.
-        ("boot-hidpi", Machine { size: (2880, 1800), disk: "ide-hd", ..Default::default() }),
+        (
+            "boot-hidpi",
+            Machine { size: (2880, 1800), disk: "ide-hd", network: None, ..Default::default() },
+        ),
     ];
     for (name, machine) in &machines {
-        let report = boot(name, machine, &disk, READY, no_actions)?;
+        let report = boot(name, machine, &disk, READY, &no_actions)?;
         check_boot(machine, &report).map_err(|e| format!("{name}: {e}\n\n{}", report.log))?;
         println!("passed: {name}");
         for line in report.log.lines().filter(|line| line.contains("timing:")) {
@@ -86,6 +91,7 @@ pub fn run() -> Result<()> {
     check_desktop()?;
     check_apps()?;
     check_desktop_at_start()?;
+    network_test::run()?;
 
     // Each kind of fatal error must end in a report with the right reason.
     for (feature, reason) in [
@@ -95,7 +101,7 @@ pub fn run() -> Result<()> {
     ] {
         let disk = build_image(&[feature], First::Terminal)?;
         let machine = Machine::default();
-        let report = boot(feature, &machine, &disk, "PANIC REPORT COMPLETE", no_actions)?;
+        let report = boot(feature, &machine, &disk, "PANIC REPORT COMPLETE", &no_actions)?;
         check_idle(&report)?;
         if !report.log.contains(&format!("reason: {reason}")) {
             return Err(format!("{feature}: '{reason}' is missing\n\n{}", report.log).into());
@@ -112,7 +118,7 @@ pub fn run() -> Result<()> {
         &Machine::default(),
         &damaged,
         "The kernel file is damaged",
-        no_actions,
+        &no_actions,
     )?;
     println!("passed: damaged-kernel");
     println!("Screenshots and logs are in {}", output()?.display());
@@ -161,11 +167,12 @@ fn check_boot(machine: &Machine, report: &Report) -> Result<()> {
 }
 
 /// Types on the virtual keyboard, which has the United Kingdom layout.
-fn type_text(qmp: &mut Qmp, text: &str) -> Result<()> {
+pub fn type_text(qmp: &mut Qmp, text: &str) -> Result<()> {
     for c in text.chars() {
         let keys = match c {
             ' ' => "spc".into(),
             ';' => "semicolon".into(),
+            ':' => "shift-semicolon".into(),
             '\n' => "ret".into(),
             '\t' => "tab".into(),
             '|' => "shift-less".into(),
@@ -188,7 +195,7 @@ fn type_text(qmp: &mut Qmp, text: &str) -> Result<()> {
     Ok(())
 }
 
-fn wait_for_text(log: &Path, text: &str) -> Result<()> {
+pub fn wait_for_text(log: &Path, text: &str) -> Result<()> {
     let started = Instant::now();
     while !String::from_utf8_lossy(&std::fs::read(log)?).contains(text) {
         if started.elapsed() > TIMEOUT {
@@ -203,7 +210,7 @@ fn wait_for_text(log: &Path, text: &str) -> Result<()> {
 /// Then leaves the machine alone and checks that it really sleeps.
 fn check_input() -> Result<()> {
     let disk = build_image(&["input-test"], First::Terminal)?;
-    let actions: Actions = |qmp, log| {
+    let actions: Actions = &|qmp, log| {
         for (keys, answer) in [
             ("echo Luxe £23<\n", "screen: Luxe £2\r\n"),
             // The primes below one billion, counted on all processors, while
@@ -256,7 +263,7 @@ fn check_persistence() -> Result<()> {
     std::fs::copy(build_image(&["input-test"], First::Terminal)?, &image)?;
     let machine = Machine { keep_changes: true, ..Default::default() };
 
-    let actions: Actions = |qmp, log| {
+    let actions: Actions = &|qmp, log| {
         for (command, answer) in [
             ("folder Notes", "screen: Created Notes"),
             ("write Notes/First.txt Hello World", "screen: Saved Notes/First.txt, 12 bytes"),
@@ -282,7 +289,7 @@ fn check_persistence() -> Result<()> {
         Ok(())
     };
     let first = boot("persistence-1", &machine, &image, READY, actions)?;
-    let actions: Actions = |qmp, log| {
+    let actions: Actions = &|qmp, log| {
         type_text(qmp, "show notes/first.txt\n")?;
         wait_for_text(log, "screen: Hello World")?;
         type_text(qmp, "list notes\n")?;
@@ -488,7 +495,7 @@ fn press(qmp: &mut Qmp, keys: &[&str]) -> Result<()> {
 /// The normal disk must lead to the desktop without any typing.
 fn check_desktop_at_start() -> Result<()> {
     let disk = build_image(&[], First::Desktop)?;
-    let actions: Actions = |qmp, _| {
+    let actions: Actions = &|qmp, _| {
         see(qmp, "the desktop after starting", is_empty_desktop)?;
         qmp.screenshot(&output()?.join("desktop.png"), "png")
     };
@@ -502,7 +509,7 @@ fn check_desktop() -> Result<()> {
     const CONTENT: [u8; 3] = [0x09, 0x09, 0x0b];
     const CARD: [u8; 3] = [0x18, 0x18, 0x1b];
     let disk = build_image(&["input-test"], First::Terminal)?;
-    let actions: Actions = |qmp, log| {
+    let actions: Actions = &|qmp, log| {
         let mut hand = Hand { x: 640, y: 400 };
         type_text(qmp, "desktop\n")?;
         wait_for_text(log, "screen: The desktop is open")?;
@@ -524,10 +531,10 @@ fn check_desktop() -> Result<()> {
         see(qmp, "the desktop without the window", is_empty_desktop)?;
 
         // Search finds programs. The second page is about the clock, and its
-        // first control after the five pages is the kind of clock.
+        // first control after the six pages is the kind of clock.
         press(qmp, &["f10", "s", "e", "t", "t", "ret"])?;
         see(qmp, "Settings", |pixel| pixel(640, 625) == CONTENT && pixel(700, 190) == CARD)?;
-        press(qmp, &["tab", "tab", "spc", "tab", "tab", "tab", "tab", "spc", "alt-f4"])?;
+        press(qmp, &["tab", "tab", "spc", "tab", "tab", "tab", "tab", "tab", "spc", "alt-f4"])?;
         wait_for_text(log, "(settings): Some(Finished(0))")?;
 
         // The terminal runs commands in a window, and stops them.
@@ -587,7 +594,7 @@ fn check_desktop() -> Result<()> {
 fn check_apps() -> Result<()> {
     const CONTENT: [u8; 3] = [0x09, 0x09, 0x0b];
     let disk = build_image(&["input-test"], First::Terminal)?;
-    let actions: Actions = |qmp, log| {
+    let actions: Actions = &|qmp, log| {
         let mut hand = Hand { x: 640, y: 400 };
         let open = |qmp: &mut Qmp, name: &str, what: &str| {
             press(qmp, &["f10"])?;
@@ -673,7 +680,7 @@ fn check_apps() -> Result<()> {
     Ok(())
 }
 
-fn boot(
+pub fn boot(
     name: &str,
     machine: &Machine,
     image: &Path,

@@ -10,7 +10,9 @@ use luxe_pci::Device;
 
 use crate::console::MemoryAtStart;
 use crate::sync::SpinLock;
-use crate::{Size, VERSION, drivers, files, line, log, memory, percpu, process, sched, timer};
+use crate::{
+    Size, VERSION, drivers, files, line, log, memory, network, percpu, process, sched, timer,
+};
 
 /// What the start-up found out.
 pub struct Computer {
@@ -69,6 +71,7 @@ fn usage() -> String {
     let space = files::space();
     let idle = sched::usage().idle;
     let (read, written) = drivers::transferred();
+    let (received, sent) = network::transferred();
     let guard = COMPUTER.lock();
     let Some(computer) = guard.as_ref() else { return String::new() };
     let used = computer.memory.in_use();
@@ -80,6 +83,8 @@ fn usage() -> String {
         ("memory total", used + memory::usage().free),
         ("disk read", read),
         ("disk written", written),
+        ("network received", received),
+        ("network sent", sent),
         ("files free", space.as_ref().map_or(0, |space| space.free)),
         ("files total", space.as_ref().map_or(0, |space| space.total)),
     ];

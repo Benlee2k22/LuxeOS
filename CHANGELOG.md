@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.9 (31 December 2026)
+
+- Network: drivers for virtio and Intel cards, addresses from the router, names, TCP
+- Downloads over HTTP and HTTPS, with checked certificates
+- Commands: network, ping, lookup and download
+- The network runs as a program of its own. If it fails, it starts again
+- Settings has a network page, for addresses and name servers by hand
+- Time from the internet, with 28 time zones and summer time
+- Taskbar, status and Task Manager show the real network
+- The kernel gives programs random numbers from the processor
+- The machine for VirtualBox has a network adapter
+
+
 ## 0.0.8 (31 December 2026)
 
 - Notes, a text editor with undo, searching and a question before text is lost

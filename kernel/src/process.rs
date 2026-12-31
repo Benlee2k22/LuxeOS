@@ -15,6 +15,7 @@ use crate::arch::{interrupts, tlb};
 use crate::channels::{Channel, Listener};
 use crate::files::File;
 use crate::memory::SharedMemory;
+use crate::network::NetworkOwner;
 use crate::sched::{self, Priority, Thread, Work};
 use crate::screen::{ScreenMemory, ScreenOwner};
 use crate::streams::{PipeReader, PipeWriter, WaitList};
@@ -307,6 +308,7 @@ pub enum Item {
     Listener(Listener),
     Channel(Channel),
     Screen(ScreenOwner),
+    Network(NetworkOwner),
 }
 
 pub struct Handle {

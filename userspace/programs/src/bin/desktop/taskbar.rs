@@ -36,6 +36,8 @@ pub struct Contents<'a> {
     pub clock: &'a str,
     pub start_is_open: bool,
     pub panel_is_open: bool,
+    /// The icon that shows its state.
+    pub network: &'static str,
     /// Something happened that nobody has seen yet.
     pub has_news: bool,
 }
@@ -136,7 +138,7 @@ impl Taskbar {
                         );
                     }
                 }
-                Item::Network => icons.draw(surface, "line-no-network", place, u.px(30), 210),
+                Item::Network => icons.draw(surface, contents.network, place, u.px(30), 210),
                 Item::Sound => icons.draw(surface, "line-no-sound", place, u.px(30), 150),
                 Item::Clock => {
                     let font = (Weight::Medium, u.text(18));

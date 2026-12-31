@@ -13,6 +13,7 @@ mod files;
 mod log;
 mod memory;
 mod mutex;
+mod network;
 mod panic;
 mod power;
 mod process;
@@ -141,6 +142,7 @@ fn finish_start(
         kinfo!("mouse: {name} tells its position");
     }
     start_files(&devices, &mut screen);
+    let network = drivers::find_network_card(&devices).map(network::init);
     start_processors(info, &model, &mut screen);
 
     check_programs(&mut screen);
@@ -167,14 +169,17 @@ fn finish_start(
         kinfo!("{}", use_up_stack(0));
     }
 
+    let mut details = screen.take_details();
+    details.push(("Network", network.unwrap_or("No supported card".into())));
     reports::init(Computer {
-        details: screen.take_details(),
+        details,
         devices,
         memory,
         checks: (screen.passed(), Step::ALL.len()),
         ready,
     });
     console::start(memory, has_wheel);
+    network::start_service();
     kinfo!("waiting for events");
     run_shell();
 }
@@ -243,10 +248,24 @@ fn start_program(
     arguments: &str,
     streams: [Arc<Handle>; 3],
 ) -> Result<Arc<Process>, StartError> {
+    launch(name, arguments, streams, true)
+}
+
+/// Starts a program that Ctrl+C does not stop.
+fn start_background(name: &str, streams: [Arc<Handle>; 3]) -> Result<Arc<Process>, StartError> {
+    launch(name, "", streams, false)
+}
+
+fn launch(
+    name: &str,
+    arguments: &str,
+    streams: [Arc<Handle>; 3],
+    foreground: bool,
+) -> Result<Arc<Process>, StartError> {
     let file = files::read(&format!("/system/programs/{name}"), luxe_abi::MEMORY_LIMIT)
         .map_err(StartError::File)?;
     let folder = "/".into();
-    Process::start(Launch { name, file: &file, arguments, streams, folder, foreground: true })
+    Process::start(Launch { name, file: &file, arguments, streams, folder, foreground })
 }
 
 /// A program that tests the kernel, and what it writes.

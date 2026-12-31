@@ -15,6 +15,11 @@ members = [
     "graphics",
     "kernel",
     "memory",
+    "networking/client",
+    "networking/http",
+    "networking/protocol",
+    "networking/stack",
+    "networking/tls",
     "scheduler",
     "scripts/xtask",
     "sdk",
@@ -31,7 +36,7 @@ members = [
 default-members = ["scripts/xtask"]
 
 [workspace.package]
-version = "0.0.8"
+version = "0.0.9"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-only"
@@ -47,8 +52,11 @@ luxe-calculator = { path = "userspace/calculator" }
 luxe-desktop-protocol = { path = "desktop/protocol" }
 luxe-fat32 = { path = "filesystem/fat32" }
 luxe-graphics = { path = "graphics" }
+luxe-http = { path = "networking/http" }
 luxe-keyboard = { path = "drivers/keyboard" }
 luxe-memory = { path = "memory" }
+luxe-network = { path = "networking/stack" }
+luxe-network-protocol = { path = "networking/protocol" }
 luxe-mouse = { path = "drivers/mouse" }
 luxe-pictures = { path = "userspace/pictures" }
 luxe-pci = { path = "drivers/pci" }
@@ -56,9 +64,34 @@ luxe-scheduler = { path = "scheduler" }
 luxe-sdk = { path = "sdk" }
 luxe-shell = { path = "userspace/shell" }
 luxe-terminal = { path = "terminal" }
+luxe-tls = { path = "networking/tls" }
 luxe-ui = { path = "ui" }
+luxe-web = { path = "networking/client" }
 luxe-window = { path = "desktop/client" }
 luxe-window-manager = { path = "desktop/windows" }
+
+getrandom = { version = "0.4", default-features = false }
+rustls = { version = "0.23", default-features = false, features = ["custom-provider", "tls12"] }
+rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = [
+    "alloc",
+    "tls12",
+] }
+webpki-roots = "1"
+smoltcp = { version = "0.14", default-features = false, features = [
+    "alloc",
+    "medium-ethernet",
+    "proto-ipv4-fragmentation",
+    "socket-dhcpv4",
+    "socket-dns",
+    "socket-icmp",
+    "socket-tcp",
+    "socket-tcp-reno",
+    "socket-udp",
+    "assembler-max-segment-count-32",
+    "dns-max-result-count-4",
+    "dns-max-server-count-3",
+    "iface-neighbor-cache-count-32",
+] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

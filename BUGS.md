@@ -19,7 +19,6 @@
 | 14 | Only SATA, virtio and NVMe disks with sectors of 512 bytes work. No IDE, USB or CD drives. | Phase 11 |
 | 15 | Each disk handles one request at a time. | Phase 14 |
 | 16 | FAT32 has no permissions, so every program can change every file outside `/system`. Files are limited to 4 GB. | Own filesystem or permissions, to be decided with Phase 10 |
-| 17 | Dates use the computer's clock as it is, without time zones. | Phase 9 |
 | 18 | Combined characters, emoji and scripts such as Arabic or Chinese are not shown. The fonts have Latin letters. | When the fonts exist |
 | 19 | When a program in the background writes while a command of several rows is being typed, the first rows of that command stay on the screen. | Later, terminal |
 | 20 | `search`, `count` and `write` read their whole input into memory, so 64 MB is the limit. | When it matters |
@@ -33,17 +32,28 @@
 | 31 | The logo key belongs to the host in most virtual machines. F10 and Ctrl+Escape open the Start menu as well. | None needed |
 | 32 | 3840 × 2160 is not tested, because the test machine offers no such mode. | When a machine does |
 | 24 | A desktop fits one screen, and its size cannot change while Luxe OS runs. | Phase 11 |
-| 26 | Any program can offer the service "desktop" while no desktop is running. | Phase 10, permissions |
+| 26 | Any program can take over the network card or set the clock, and can offer the services "desktop" and "network" while nobody else does. | Phase 10, permissions |
 | 34 | Files can choose only one thing at a time. | Later |
 | 35 | Notes opens texts up to 2 MB, and only UTF-8. | When it matters |
 | 36 | Photos needs about four bytes of memory for every pixel, and a program may use 256 MB. Pictures above 24 million pixels are refused. Of animated pictures, only the first one shows. | When it matters |
-| 37 | The Task Manager cannot show the graphics processor, network, temperatures or services, and cannot change priorities. | With the parts it depends on |
+| 37 | The Task Manager cannot show the graphics processor, temperatures or services, and cannot change priorities. | With the parts it depends on |
 | 38 | Ending a program in the Task Manager does not ask that program. What it has not saved is lost. The Task Manager says so first. | None needed |
+| 39 | The Intel network card has only been tried in QEMU, not in VirtualBox. | The owner's next test |
+| 40 | The Intel cards 8254x cannot send interrupts as messages. The kernel looks for new frames every 10 ms when it is quiet, and every 0.3 ms when it is busy. That costs about 0.1% of a processor. | Phase 11, interrupts over the I/O APIC |
+| 41 | There is no IPv6. | When it matters |
+| 42 | Programs cannot accept connections, neither from outside nor from this computer. Luxe OS does not answer to ping. | When something needs it. It also needs rules for who may do that |
+| 43 | The calculations for HTTPS come from `rustls-rustcrypto`, which is a preview version. Nobody has audited it as a whole. Withdrawn certificates are not recognised. | Before release: use the audited `ring`, once it supports a target without floating point |
+| 44 | Some of these libraries use code that a future version of Rust will refuse. Cargo says so at every build. | New versions of the libraries |
+| 45 | HTTPS needs a processor with random numbers (RDRAND, since about 2012). Without it, only HTTP works. | None planned |
+| 46 | The time from the internet does not go to the clock on the mainboard, so it is wrong again for a moment after a restart. | Phase 11 |
+| 47 | A download cannot go on after it was interrupted. | Phase 10 |
 
 ## Fixed
 
 | Problem | Cause | Fix |
 |---|---|---|
+| New connections sometimes waited for up to two seconds (found in a recording of the traffic) | What arrived in the last step of a round was only noticed at the next regular look | The service goes on until nothing changes any more |
+| Downloads lost packets (found by measuring) | The queue of the network card was shorter than the window of a connection | 256 places instead of 64 |
 | Memory of a program stayed in use for good, very rarely (found when a test machine stood still for a moment) | A thread could end before it was added to the list of its program. The list then kept both alive | The list does not own threads any more. 50 of 50 starts with forced pauses are clean, before it was about 3 in 4 |
 | The title bar of a window could end up below the screen (found by a unit test) | Changing the size at the top had no limit downwards | It has one now |
 | A program could still draw after giving the screen back (found by review) | The memory of the screen stayed mapped until the program ended | It is taken away together with the right to use it, and a boot test tries it |

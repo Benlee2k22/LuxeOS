@@ -46,7 +46,10 @@ shuts down and restarts two kinds of machines from the inside. The last uses the
 desktop with a virtual mouse and looks at the pixels, and checks that the normal disk
 starts with it. Another one writes in Notes, copies a result from Calculator, takes a
 picture of the screen, copies and deletes folders in Files, and then looks for all of
-it in the terminal. Logs and screenshots are in `build/`.
+it in the terminal. The last ones use the network with three cards: they fetch files
+from small servers on this computer, plain and encrypted, refuse an unknown
+certificate, and stop the network service to see it come back. OpenSSL has to be
+installed for the encrypted part. `cargo xtask test network` runs only these. Logs and screenshots are in `build/`.
 
 ## Writing a program with a window
 
@@ -77,12 +80,16 @@ fn main() {
 The modules in `sdk/src` list what programs can do. To make it a command, add it to
 `userspace/shell/src/commands.rs`.
 
+To use the network, add `luxe-web`. `luxe_web::get` fetches a file, and
+`luxe_web::Connection` is a TCP connection. `ping.rs` and `download.rs` are examples.
+
 ## Rules
 
 - Never claim a feature works before a test or a real boot has shown it.
 - Every `unsafe` block needs a `SAFETY` comment. The linter enforces this.
 - Add a dependency only if writing it ourselves would be riskier.
 - Put logic that needs no hardware in a library crate, so it gets unit tests.
+- After changing dependencies, run `python3 scripts/licences.py`.
 - Fix errors before starting the next feature.
 - Write measurements to PERFORMANCE.md and problems to BUGS.md.
 - Commit each finished milestone. Do not push without permission.

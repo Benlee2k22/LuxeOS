@@ -1,12 +1,15 @@
-//! Drivers for storage devices.
+//! Drivers for storage devices and network cards.
 //!
-//! Each driver handles one request at a time and copies data through a buffer
+//! Each storage driver handles one request at a time and copies data through a buffer
 //! of its own. The thread that waits for an answer sleeps until the device sends
 //! an interrupt. If interrupts do not arrive, it still looks every millisecond.
 
 mod ahci;
+mod intel_network;
 mod nvme;
 mod virtio;
+mod virtio_disk;
+mod virtio_network;
 pub mod vmmdev;
 
 use alloc::boxed::Box;
@@ -14,6 +17,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
+use luxe_abi::LONGEST_FRAME;
 use luxe_block::{BlockDevice, DiskError};
 use luxe_pci::{ConfigSpace, Device};
 
@@ -80,7 +84,7 @@ pub fn find_disks(devices: &[Device]) -> Vec<Disk> {
     for device in devices {
         let found =
             match (device.vendor, device.id, device.class, device.subclass, device.interface) {
-                (0x1af4, 0x1001 | 0x1042, ..) => virtio::start(device, &mut disks),
+                (0x1af4, 0x1001 | 0x1042, ..) => virtio_disk::start(device, &mut disks),
                 (_, _, 0x01, 0x06, 0x01) => ahci::start(device, &mut disks),
                 (_, _, 0x01, 0x08, 0x02) => nvme::start(device, &mut disks),
                 _ => continue,
@@ -93,6 +97,41 @@ pub fn find_disks(devices: &[Device]) -> Vec<Disk> {
         kinfo!("disk: {}, {} MB", disk.kind, disk.device.sectors() >> 11);
     }
     disks
+}
+
+/// A network card. Frames are complete Ethernet frames without their checksum.
+pub trait NetworkCard: Send {
+    fn address(&self) -> [u8; 6];
+    /// Whether a cable is plugged in.
+    fn is_connected(&self) -> bool;
+    fn has_frame(&self) -> bool;
+    /// Copies the next frame and returns its length.
+    fn receive(&mut self, into: &mut [u8; LONGEST_FRAME]) -> Option<usize>;
+    /// Returns whether there was room for the frame.
+    fn send(&mut self, frame: &[u8]) -> bool;
+}
+
+pub struct FoundCard {
+    pub kind: &'static str,
+    pub card: Box<dyn NetworkCard>,
+    /// Which interrupt it uses. Cards without one have to be asked.
+    pub interrupt: Option<usize>,
+}
+
+/// Starts the driver of the first network card that is supported.
+pub fn find_network_card(devices: &[Device]) -> Option<FoundCard> {
+    for device in devices {
+        let found = match (device.vendor, device.id) {
+            (0x1af4, 0x1000 | 0x1041) => virtio_network::start(device),
+            (0x8086, id) if intel_network::CARDS.contains(&id) => intel_network::start(device),
+            _ => continue,
+        };
+        match found {
+            Ok(card) => return Some(card),
+            Err(problem) => kwarn!("{} at {}: {problem}", device.kind(), device.address),
+        }
+    }
+    None
 }
 
 type Problem = &'static str;
@@ -167,16 +206,25 @@ impl Buffer {
     }
 
     fn copy_from(&self, bytes: &[u8]) {
-        assert!(bytes.len() <= self.size);
-        // SAFETY: the range was checked. No request is running, so the device
-        // does not use the buffer.
-        unsafe { self.pointer::<u8>(0).copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
+        self.copy_part_from(0, bytes);
+    }
+
+    fn copy_part_from(&self, start: usize, bytes: &[u8]) {
+        assert!(start < self.size && bytes.len() <= self.size - start);
+        // SAFETY: the range was checked. The device does not use this part of the
+        // buffer, because no request for it is running.
+        unsafe { self.pointer::<u8>(start).copy_from_nonoverlapping(bytes.as_ptr(), bytes.len()) };
     }
 
     fn copy_to(&self, bytes: &mut [u8]) {
-        assert!(bytes.len() <= self.size);
-        // SAFETY: as in `copy_from`.
-        unsafe { self.pointer::<u8>(0).copy_to_nonoverlapping(bytes.as_mut_ptr(), bytes.len()) };
+        self.copy_part_to(0, bytes);
+    }
+
+    fn copy_part_to(&self, start: usize, bytes: &mut [u8]) {
+        assert!(start < self.size && bytes.len() <= self.size - start);
+        let from = self.pointer::<u8>(start);
+        // SAFETY: as in `copy_part_from`.
+        unsafe { from.copy_to_nonoverlapping(bytes.as_mut_ptr(), bytes.len()) };
     }
 }
 
@@ -212,6 +260,11 @@ pub fn on_interrupt(index: usize) {
     if let Some(thread) = &*WAITING[index].lock() {
         sched::wake(thread);
     }
+}
+
+/// Makes a device interrupt wake a thread, for as long as the system runs.
+pub fn wake_on_interrupt(index: usize, thread: Arc<Thread>) {
+    *WAITING[index].lock() = Some(thread);
 }
 
 /// The interrupt of one device.

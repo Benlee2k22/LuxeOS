@@ -15,6 +15,8 @@ pub struct Machine {
     pub disk: &'static str,
     /// `q35` is a modern PC, `pc` an old one like VirtualBox imitates.
     pub chipset: &'static str,
+    /// The QEMU device for the network, if there is one.
+    pub network: Option<&'static str>,
     /// Whether changes to the disk stay after the machine stops.
     pub keep_changes: bool,
 }
@@ -28,6 +30,7 @@ impl Default for Machine {
             accel: None,
             disk: "virtio-blk-pci",
             chipset: "q35",
+            network: Some("virtio-net-pci"),
             keep_changes: false,
         }
     }
@@ -155,8 +158,15 @@ pub fn command(machine: &Machine, image: &Path) -> Result<Command> {
         .args(["-device", &format!("{disk},drive=boot,bootindex=0")])
         .args(["-vga", "none", "-device"])
         .arg(format!("VGA,vgamem_mb=64,edid=on,xres={width},yres={height}"))
-        // Luxe OS has no network support yet, so the machine gets no network.
-        .args(["-nic", "none", "-no-reboot"]);
+        .arg("-no-reboot");
+    match machine.network {
+        // QEMU plays the router. Nobody outside can reach the machine.
+        // With the shorter `-nic`, virtio cards would have no interrupts.
+        Some(card) => {
+            command.args(["-netdev", "user,id=net", "-device", &format!("{card},netdev=net")])
+        }
+        None => command.args(["-nic", "none"]),
+    };
     Ok(command)
 }
 

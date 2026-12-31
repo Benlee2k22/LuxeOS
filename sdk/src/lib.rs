@@ -18,6 +18,7 @@ mod arguments;
 pub mod files;
 mod heap;
 pub mod messages;
+pub mod network;
 pub mod programs;
 pub mod streams;
 pub mod system;
