@@ -81,6 +81,25 @@ impl Qmp {
         ))
     }
 
+    /// Plugs a device in. `options` look like on the command line of QEMU.
+    pub fn plug_in(&mut self, options: &str) -> Result<()> {
+        let answer = self.console(&format!("device_add {options}"))?;
+        // The console has no other way to complain.
+        if answer.contains("Error") { Err(answer.into()) } else { Ok(()) }
+    }
+
+    pub fn pull_out(&mut self, id: &str) -> Result<()> {
+        self.console(&format!("device_del {id}")).map(|_| ())
+    }
+
+    /// Touches a tablet somewhere. Both numbers go up to 32767.
+    pub fn touch(&mut self, x: u32, y: u32, is_down: bool) -> Result<()> {
+        self.send(&format!(
+            r#"{{"execute":"input-send-event","arguments":{{"events":[{{"type":"abs","data":{{"axis":"x","value":{x}}}}},{{"type":"abs","data":{{"axis":"y","value":{y}}}}},{{"type":"btn","data":{{"button":"left","down":{is_down}}}}}]}}}}"#
+        ))
+        .map(|_| ())
+    }
+
     /// Waits until the machine stops and returns QEMU's reason for it.
     pub fn wait_for_stop(&mut self) -> Result<String> {
         loop {

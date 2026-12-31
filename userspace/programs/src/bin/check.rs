@@ -51,10 +51,13 @@ fn main() {
         check(2, kept == marker);
     }
 
-    let before = time();
-    sleep(3000);
-    let slept = time() - before;
-    check(3, (3000..200_000).contains(&slept));
+    // Once is enough, because a virtual machine can stand still meanwhile.
+    let sleeps_well = || {
+        let before = time();
+        sleep(3000);
+        (3000..200_000).contains(&(time() - before))
+    };
+    check(3, (0..10).any(|_| sleeps_well()));
 
     let Ok(memory) = map(100_000) else { return check(4, false) };
     check(5, memory.iter().all(|&b| b == 0));

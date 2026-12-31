@@ -17,6 +17,8 @@ pub struct Machine {
     pub chipset: &'static str,
     /// The QEMU device for the network, if there is one.
     pub network: Option<&'static str>,
+    /// More options, for devices that only some tests need.
+    pub extra: Vec<String>,
     /// Whether changes to the disk stay after the machine stops.
     pub keep_changes: bool,
 }
@@ -31,6 +33,7 @@ impl Default for Machine {
             disk: "virtio-blk-pci",
             chipset: "q35",
             network: Some("virtio-net-pci"),
+            extra: Vec::new(),
             keep_changes: false,
         }
     }
@@ -155,6 +158,7 @@ pub fn command(machine: &Machine, image: &Path) -> Result<Command> {
         disk += ",bus=sata.0";
     }
     command
+        .args(&machine.extra)
         .args(["-device", &format!("{disk},drive=boot,bootindex=0")])
         .args(["-vga", "none", "-device"])
         .arg(format!("VGA,vgamem_mb=64,edid=on,xres={width},yres={height}"))

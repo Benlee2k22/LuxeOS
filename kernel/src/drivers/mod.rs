@@ -7,10 +7,12 @@
 mod ahci;
 mod intel_network;
 mod nvme;
+pub mod usb;
 mod virtio;
 mod virtio_disk;
 mod virtio_network;
 pub mod vmmdev;
+mod xhci;
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;

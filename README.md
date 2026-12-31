@@ -7,9 +7,9 @@ not based on Linux, Windows or any other system.
 
 ![Notes, Task Manager and Calculator on the Luxe OS desktop, in QEMU](docs/screenshots/phase-8-programs.png)
 
-**Version 0.0.10 has a store.** Programs install in a moment, only do what you allow, and
-you can take every change back. Updates of the system go back on their own if they do not
-start. The desktop has Files, Notes, Photos, Calculator, Task Manager,
+**Version 0.0.11 has USB.** Keyboards, mice and sticks work, behind hubs as well, and can
+be plugged in at any time. Luxe OS itself starts from a stick. Programs from the store only
+do what you allow, and every change can be taken back. The desktop has Files, Notes, Photos, Calculator, Task Manager,
 Settings, Terminal and Sketch. There is no sound and no web browser yet.
 See [ROADMAP.md](ROADMAP.md).
 
@@ -43,6 +43,8 @@ cargo xtask run
   programs and files.
 - **Icons:** drag them to another place, double-click to open, right-click for more.
 - **Files** copies, moves, renames and deletes. The bin gives things back.
+- **USB sticks** of other computers show up in Files. Luxe OS reads them (FAT32) and never
+  writes to them.
 - **Notes** writes texts. It asks before something is lost.
 - **Photos** shows PNG, JPEG, BMP and QOI pictures, and can make one your wallpaper.
 - **Calculator** works out a whole line, such as `2 × (3 + 4.5)`.

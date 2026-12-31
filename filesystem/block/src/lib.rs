@@ -9,6 +9,7 @@ extern crate alloc;
 
 mod cache;
 pub mod gpt;
+pub mod mbr;
 mod partition;
 
 pub use cache::Cache;

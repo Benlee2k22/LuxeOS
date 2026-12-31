@@ -11,6 +11,20 @@ Only real measurements go in this file, with the setup they came from.
 | Base installation | below 3 GB | No installer yet |
 | Boot time | below 5 s on suitable hardware | Not measured on hardware |
 
+## 0.0.11 (31 December 2026)
+
+Same QEMU setup as 0.0.1 below.
+
+| What | Result |
+|---|---|
+| 300 KB on a USB stick, virtual | written in 7.8 ms, read in 2.8 ms (one run) |
+| Memory after plugging a stick in and out 125 times | 8524 KB before and after |
+| Starts from a stick with 1, 2 and 8 processors | 60 of 60 |
+| Starts while the machine is frozen for up to 0.8 s again and again | 96 of 96 |
+| Devices pulled out at random moments, also while reading | 558 times, no crash and nothing missed |
+
+The speed of a virtual stick says nothing about a real one.
+
 ## 0.0.10 (31 December 2026)
 
 Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.

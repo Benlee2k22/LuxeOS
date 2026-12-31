@@ -53,6 +53,9 @@ from small servers on this computer, plain and encrypted, refuse an unknown
 certificate, and stop the network service to see it come back. OpenSSL has to be
 installed for the encrypted part. `cargo xtask test network` runs only these.
 
+`cargo xtask test usb` starts from a USB stick on a machine without PS/2, moves the
+keyboard to another port, and plugs in a stick of another computer, which must not change.
+
 `cargo xtask test packages` installs, updates and removes packages from a small
 repository on this computer, tries damaged and forged ones, checks what installed
 programs may do, and updates the system: with a version that works, one that cannot

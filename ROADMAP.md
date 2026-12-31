@@ -151,17 +151,29 @@ connections from outside follow when something needs them.
 - [x] Automatic updates for those who want them. Off until somebody turns them on
 - [x] The first packages
 - [ ] Packages on the internet, once the owner agrees
-- [ ] Tried in VirtualBox on the owner's PC
+- [x] Tried in VirtualBox on the owner's PC
 
 A lock screen with a password needs accounts, which come with the installer.
 
 ## Phase 11: physical hardware
 
-1. USB, with keyboards, mice and storage
-2. Interrupts over the I/O APIC for old chipsets
-3. Network cards and graphics of real computers
-4. Sound
-5. Batteries, temperatures and sleep
-6. Starting from a USB stick, without touching the disks of the computer
+This phase comes in parts, each with its own version.
+
+USB (0.0.11):
+
+- [x] USB 3 controllers, hubs, plugging in and pulling out
+- [x] Keyboards, mice and tablets
+- [x] Starting from a USB stick
+- [x] Reading sticks of other computers
+- [ ] Tried in VirtualBox on the owner's PC
+
+Next:
+
+- [ ] Sound
+- [ ] The size of the screen, and graphics of real computers
+- [ ] Interrupts over the I/O APIC for old chipsets
+- [ ] Network cards of real computers
+- [ ] The clock on the mainboard, and a watchdog
+- [ ] Batteries, temperatures and sleep
 
 Later phases follow the project brief and get a detailed list when they start.

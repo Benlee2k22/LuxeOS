@@ -70,17 +70,29 @@ enum Answer {
     Cancel,
 }
 
-const PLACES: [(&str, &str, &str); 6] = [
+const STICK: &str = "/usb";
+
+/// The last one only shows while a USB stick is plugged in.
+const PLACES: [(&str, &str, &str); 7] = [
     ("This PC", "computer", "computer"),
     ("Files", "files", "/"),
     ("Documents", "files", DOCUMENTS),
     ("Pictures", "files", PICTURES),
     ("System", "files", "/system"),
     ("Bin", "bin", BIN),
+    ("USB stick", "usb", STICK),
 ];
 
 /// Folders that have to stay where they are.
-const NEEDED: [&str; 5] = ["/system", "/programs", "/settings", "/temporary", BIN];
+const NEEDED: [&str; 6] = ["/system", STICK, "/programs", "/settings", "/temporary", BIN];
+
+/// How often to look for a USB stick, in microseconds.
+const LOOK_FOR_STICK: u64 = 1_000_000;
+
+/// Whether a path is a folder or something inside of it.
+fn is_in(path: &str, folder: &str) -> bool {
+    path.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
 
 struct App {
     kit: Kit,
@@ -100,6 +112,7 @@ struct App {
     transfer: Option<Transfer>,
     /// The last thing that was cut shows weaker.
     cut: Option<String>,
+    has_stick: bool,
 }
 
 fn main() {
@@ -125,6 +138,7 @@ fn run() -> Result<(), Error> {
         popup: None,
         transfer: None,
         cut: None,
+        has_stick: files::info(STICK).is_ok(),
     };
     let file = app.open(&place);
     let mut window = Window::open("files", &app.title(), (860, 540), (560, 320))?;
@@ -147,8 +161,12 @@ fn run() -> Result<(), Error> {
         let mut changed = false;
         while !changed || until.is_some() {
             let wait = if app.transfer.is_some() { Some(0) } else { until };
-            let Some(event) = window.next_event(wait)? else {
-                app.go_on();
+            let Some(event) = window.next_event(wait.or(Some(time() + LOOK_FOR_STICK)))? else {
+                if wait.is_some() {
+                    app.go_on();
+                } else if !app.look_for_stick() {
+                    continue;
+                }
                 break;
             };
             (app.size, app.kit.scale) = (window.size(), window.scale);
@@ -180,8 +198,22 @@ impl App {
         match self.place.as_str() {
             "computer" => "This PC".into(),
             "/" => "Files".into(),
+            STICK => "USB stick".into(),
             path => path.rsplit('/').next().unwrap_or(path).into(),
         }
+    }
+
+    /// Whether a USB stick was plugged in or pulled out.
+    fn look_for_stick(&mut self) -> bool {
+        let has_stick = files::info(STICK).is_ok();
+        let has_changed = core::mem::replace(&mut self.has_stick, has_stick) != has_stick;
+        if has_changed && !has_stick && is_in(&self.place, STICK) {
+            self.open("/");
+            self.message = "The USB stick was pulled out".into();
+        } else if has_changed && self.place == "/" {
+            self.load();
+        }
+        has_changed
     }
 
     /// Goes to a folder. Returns the path if it is a file, for another program.
@@ -271,7 +303,8 @@ impl App {
     }
 
     fn can_change(&self) -> bool {
-        matches!(self.page, Page::Folder(_)) && !self.place.starts_with("/system")
+        let is_fixed = ["/system", STICK].iter().any(|place| is_in(&self.place, place));
+        matches!(self.page, Page::Folder(_)) && !is_fixed
     }
 
     fn buttons(&mut self) -> Vec<(Button, Rect, String)> {
@@ -308,7 +341,10 @@ impl App {
             (false, None) if can_change => add(Command::NewFolder, "New folder"),
             _ => {}
         }
-        for (index, _) in PLACES.iter().enumerate() {
+        for (index, place) in PLACES.iter().enumerate() {
+            if place.2 == STICK && !self.has_stick {
+                continue;
+            }
             let place = Rect::new(10 * s, (16 + 42 * index as i32) * s, (SIDE - 20) * s, 38 * s);
             all.push((Button::Side(index), place, String::new()));
         }
@@ -958,6 +994,10 @@ fn folder_of(path: &str) -> &str {
 
 /// A path the way people read it.
 fn readable(path: &str) -> String {
+    let path = match path.strip_prefix(STICK) {
+        Some(rest) if is_in(path, STICK) => format!("USB stick{rest}"),
+        _ => path.into(),
+    };
     match path.trim_matches('/') {
         "" => "Files".into(),
         path => path.replace('/', "  ›  "),

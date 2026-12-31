@@ -13,7 +13,7 @@ use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use luxe_abi::{self as abi, Date, Error, Info, Kind};
-use luxe_block::{BlockDevice, Cache, DiskError, Partition, gpt};
+use luxe_block::{BlockDevice, Cache, DiskError, Partition, gpt, mbr};
 use luxe_boot_protocol::choice::{self, Choice, Other};
 use luxe_fat32::{NodeId, Timestamp, Volume};
 
@@ -27,6 +27,8 @@ type Result<T> = core::result::Result<T, Error>;
 
 const SYSTEM: &str = "system";
 const UPDATE: &str = "update";
+/// A USB stick that somebody has plugged in.
+const GUEST: &str = "usb";
 /// Everything in here is deleted at start-up.
 const TEMPORARY: &str = "/temporary";
 
@@ -61,13 +63,27 @@ struct Mount {
     writable: bool,
 }
 
+/// A stick with files of somebody else.
+pub struct Guest {
+    pub disk: Disk,
+    /// Set as soon as the stick is pulled out.
+    pub is_gone: Arc<AtomicBool>,
+}
+
+struct MountedGuest {
+    mount: Arc<Mount>,
+    is_gone: Arc<AtomicBool>,
+}
+
 struct Mounts {
     data: Option<Arc<Mount>>,
     system: Option<Arc<Mount>>,
     update: Option<Arc<Mount>>,
+    guest: Option<MountedGuest>,
 }
 
-static MOUNTS: SpinLock<Mounts> = SpinLock::new(Mounts { data: None, system: None, update: None });
+static MOUNTS: SpinLock<Mounts> =
+    SpinLock::new(Mounts { data: None, system: None, update: None, guest: None });
 
 /// The copy of the system that runs.
 static COPY: AtomicUsize = AtomicUsize::new(0);
@@ -144,6 +160,9 @@ fn resolve(path: &str) -> Result<(Arc<Mount>, String)> {
     let (mount, is_part) = match first {
         first if first.eq_ignore_ascii_case(SYSTEM) => (mounts.system.clone(), true),
         first if first.eq_ignore_ascii_case(UPDATE) => (mounts.update.clone(), true),
+        first if first.eq_ignore_ascii_case(GUEST) => {
+            (mounts.guest.as_ref().map(|guest| guest.mount.clone()), true)
+        }
         _ => (mounts.data.clone(), false),
     };
     drop(mounts);
@@ -224,11 +243,17 @@ pub fn open(path: &str, create: bool) -> Result<Opened> {
     volume.close(node);
     let items = items.map_err(explain)?;
     let mut items: Vec<_> = items.into_iter().map(|i| (i.name, convert(i.info))).collect();
-    if inside == "/" {
+    if normalize(path) == "/" {
         // Whatever has these names on the data partition cannot be reached. The
         // other copy concerns nobody but the package manager.
-        items.retain(|(name, _)| ![SYSTEM, UPDATE].iter().any(|n| name.eq_ignore_ascii_case(n)));
-        items.push((SYSTEM.into(), Info { size: 0, modified: seconds_now(), kind: Kind::Folder }));
+        let hidden = [SYSTEM, UPDATE, GUEST];
+        items.retain(|(name, _)| !hidden.iter().any(|hidden| name.eq_ignore_ascii_case(hidden)));
+        let has_guest = MOUNTS.lock().guest.is_some();
+        let folder = Info { size: 0, modified: seconds_now(), kind: Kind::Folder };
+        items.push((SYSTEM.into(), folder));
+        if has_guest {
+            items.push((GUEST.into(), folder));
+        }
     }
     Ok(Opened::Folder(items))
 }
@@ -424,7 +449,8 @@ pub fn start(disks: Vec<Disk>, copy: usize) -> core::result::Result<(), &'static
         let system = boot.as_ref().and_then(|boot| part(boot, choice::FOLDERS[copy], false));
         let update = boot.as_ref().and_then(|boot| part(boot, choice::FOLDERS[1 - copy], true));
         if let Some(data) = mount(gpt::LUXE_DATA) {
-            *MOUNTS.lock() = Mounts { data: part(&data, "", true), system, update };
+            let data = part(&data, "", true);
+            *MOUNTS.lock() = Mounts { data, system, update, guest: None };
             return Ok(());
         }
         // Without a place for files, at least the programs work.
@@ -435,6 +461,56 @@ pub fn start(disks: Vec<Disk>, copy: usize) -> core::result::Result<(), &'static
         }
     }
     Err(if found_system { "There is no partition for files" } else { "Luxe OS is on no disk" })
+}
+
+/// Whether a disk has a place for the files of Luxe OS.
+pub fn is_ours(disk: &mut Disk) -> bool {
+    let table = gpt::read(&mut disk.device).ok().flatten();
+    table.is_some_and(|entries| entries.iter().any(|entry| entry.kind == gpt::LUXE_DATA))
+}
+
+/// Shows the files of a USB stick in `/usb`, without ever changing them. Only the
+/// first stick counts.
+pub fn add_guest(Guest { disk, is_gone }: Guest) {
+    let cache = 1 << 20;
+    let mut shared =
+        SharedDisk(Arc::new(Mutex::new(Cache::new(drivers::counted(disk.device), cache))));
+    let all = shared.sectors();
+    // A table of the new or old kind, or no table at all.
+    let places = match gpt::read(&mut shared) {
+        Ok(Some(entries)) => {
+            let entries = entries.iter().filter(|entry| entry.kind == gpt::BASIC_DATA);
+            entries.map(|entry| (entry.start, entry.sectors)).collect()
+        }
+        Ok(None) => mbr::fat32_partitions(&mut shared).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    for (start, sectors) in places.into_iter().chain([(0, all)]) {
+        let Some(partition) = Partition::new(shared.clone(), start, sectors) else { continue };
+        let Ok(volume) = Volume::mount(partition) else { continue };
+        let volume = Arc::new(Mutex::new(volume));
+        let mount = Arc::new(Mount { volume, base: "", writable: false });
+        let new = MountedGuest { mount, is_gone: is_gone.clone() };
+        let mut mounts = MOUNTS.lock();
+        if mounts.guest.is_none() {
+            mounts.guest = Some(new);
+            drop(mounts);
+            kinfo!("files: a USB stick shows its files in /usb");
+        }
+        // It may have been pulled out meanwhile.
+        return remove_guests();
+    }
+    if is_gone.load(Ordering::Acquire) {
+        return;
+    }
+    kwarn!("files: a USB stick has no FAT32, so its files cannot be read");
+}
+
+/// Forgets the files of a stick that was pulled out.
+pub fn remove_guests() {
+    // Dropping it takes time, so the lock must be open again.
+    let old = MOUNTS.lock().guest.take_if(|guest| guest.is_gone.load(Ordering::Acquire));
+    drop(old);
 }
 
 /// Deletes the files in the folder for temporary ones.

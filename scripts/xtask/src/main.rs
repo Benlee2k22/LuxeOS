@@ -14,6 +14,7 @@ mod pictures;
 mod qemu;
 mod qmp;
 mod sparse;
+mod usb_test;
 mod virtualbox;
 
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ Usage: cargo xtask <command>
   build       Build the bootable disk image, build/luxe-os.img
   virtualbox  Build a disk and machine for VirtualBox
   test        Boot automatically, check the results and save screenshots.
-              'test network' and 'test packages' only test that
+              'test network', 'test packages' and 'test usb' only test that
   packages    Make the packages and the system update in build/repository
   key         Create the key that signs packages
   check       Run the unit tests and the linter
@@ -66,6 +67,11 @@ fn dispatch(arguments: &[String]) -> Result<()> {
                 &virtualbox::create(image::create(&contents(First::Desktop)?)?)?,
             )
         }
+        // Names of kernel features make a test image that stays in the terminal.
+        "build" if !rest.is_empty() => {
+            let features: Vec<&str> = rest.iter().map(String::as_str).collect();
+            build_image(&features, First::Terminal).map(|_| ())
+        }
         "build" => build_image(&[], First::Desktop).map(|_| ()),
         "virtualbox" => {
             build_image(&[], First::Desktop)?;
@@ -73,6 +79,7 @@ fn dispatch(arguments: &[String]) -> Result<()> {
         }
         "test" if rest == ["network"] => network_test::run(),
         "test" if rest == ["packages"] => package_test::run(),
+        "test" if rest == ["usb"] => usb_test::run(),
         "test" => boot_test::run(),
         "packages" => {
             build_image(&[], First::Desktop)?;
@@ -312,6 +319,7 @@ fn check() -> Result<()> {
         "luxe-terminal",
         "luxe-tls",
         "luxe-ui",
+        "luxe-usb",
         "luxe-window-manager",
         "xtask",
     ];

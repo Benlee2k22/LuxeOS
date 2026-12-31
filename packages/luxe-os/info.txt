@@ -1,8 +1,7 @@
 name: luxe-os
-version: 0.0.10
+version: 0.0.11
 kind: system
 title: Luxe OS
 summary: The operating system itself
-news: Programs from the Luxe Store: install, update, undo and remove them
-news: Updates of the system that go back on their own if they do not start
-news: Installed programs only do what you allow
+news: USB keyboards, mice, hubs and sticks, on controllers for USB 3
+news: Luxe OS can start from a USB stick

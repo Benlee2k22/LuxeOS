@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 use crate::qemu::{self, Machine};
 use crate::qmp::Qmp;
 use crate::sparse::SparseDisk;
-use crate::{First, Result, build_image, contents, image, network_test, output, package_test};
+use crate::{
+    First, Result, build_image, contents, image, network_test, output, package_test, usb_test,
+};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 const KERNEL_START: u64 = 0xffff_ffff_8000_0000;
@@ -28,7 +30,7 @@ impl Drop for Running {
 pub const READY: &str = "waiting for events";
 
 /// Receives the control connection and the path of the serial log.
-type Actions<'a> = &'a dyn Fn(&mut Qmp, &Path) -> Result<()>;
+pub type Actions<'a> = &'a dyn Fn(&mut Qmp, &Path) -> Result<()>;
 
 fn no_actions(_: &mut Qmp, _: &Path) -> Result<()> {
     Ok(())
@@ -93,6 +95,7 @@ pub fn run() -> Result<()> {
     check_desktop_at_start()?;
     network_test::run()?;
     package_test::run()?;
+    usb_test::run()?;
 
     // Each kind of fatal error must end in a report with the right reason.
     for (feature, reason) in [
@@ -431,9 +434,9 @@ fn check_power() -> Result<()> {
 }
 
 /// Moves the virtual mouse and knows where the pointer is.
-struct Hand {
-    x: i32,
-    y: i32,
+pub struct Hand {
+    pub x: i32,
+    pub y: i32,
 }
 
 impl Hand {
@@ -465,7 +468,7 @@ impl Hand {
 
 /// Waits until the picture is right. `check` gets a function that returns the
 /// red, green and blue parts of a pixel.
-fn see(
+pub fn see(
     qmp: &mut Qmp,
     what: &str,
     check: impl Fn(&dyn Fn(usize, usize) -> [u8; 3]) -> bool,
@@ -490,14 +493,14 @@ fn see(
 
 /// Whether the wallpaper, the taskbar and nothing else are on a screen of
 /// 1280 × 800.
-fn is_empty_desktop(pixel: &dyn Fn(usize, usize) -> [u8; 3]) -> bool {
+pub fn is_empty_desktop(pixel: &dyn Fn(usize, usize) -> [u8; 3]) -> bool {
     let is_light = |x, y| pixel(x, y).iter().map(|&part| u32::from(part)).sum::<u32>() > 250;
     let is_dark = |x, y| pixel(x, y).iter().all(|&part| part < 40);
     // A ribbon on the right, black on the left, and glass with a light edge.
     is_light(1050, 560) && is_dark(300, 300) && is_dark(640, 200) && is_light(300, 732)
 }
 
-fn press(qmp: &mut Qmp, keys: &[&str]) -> Result<()> {
+pub fn press(qmp: &mut Qmp, keys: &[&str]) -> Result<()> {
     for key in keys {
         qmp.console(&format!("sendkey {key} 20"))?;
         std::thread::sleep(Duration::from_millis(120));
@@ -517,10 +520,29 @@ fn check_desktop_at_start() -> Result<()> {
     Ok(())
 }
 
+const CONTENT: [u8; 3] = [0x09, 0x09, 0x0b];
+const CARD: [u8; 3] = [0x18, 0x18, 0x1b];
+
+/// Opens Files on an empty desktop, moves its window around and closes it.
+pub fn move_a_window(qmp: &mut Qmp, log: &Path, hand: &mut Hand) -> Result<()> {
+    // The first program in the Start menu shows files.
+    press(qmp, &["f10", "down", "ret"])?;
+    see(qmp, "Files", |pixel| pixel(700, 500) == CONTENT && pixel(230, 500) == CARD)?;
+    hand.drag(qmp, (600, 90), (500, 60))?;
+    see(qmp, "the moved window", |pixel| pixel(130, 500) == CARD)?;
+    hand.drag(qmp, (500, 60), (0, 400))?;
+    see(qmp, "the window on the left", |pixel| pixel(20, 715) == CARD)?;
+    // Double-click makes it as large as possible, and the cross closes it.
+    hand.click(qmp, 300, 20)?;
+    hand.click(qmp, 300, 20)?;
+    see(qmp, "the large window", |pixel| pixel(1260, 500) == CONTENT)?;
+    hand.click(qmp, 1255, 20)?;
+    wait_for_text(log, "(files): Some(Finished(0))")?;
+    see(qmp, "the desktop without the window", is_empty_desktop)
+}
+
 /// Uses the desktop with mouse and keyboard and looks at the pixels.
 fn check_desktop() -> Result<()> {
-    const CONTENT: [u8; 3] = [0x09, 0x09, 0x0b];
-    const CARD: [u8; 3] = [0x18, 0x18, 0x1b];
     let disk = build_image(&["input-test"], First::Terminal)?;
     let actions: Actions = &|qmp, log| {
         let mut hand = Hand { x: 640, y: 400 };
@@ -528,20 +550,7 @@ fn check_desktop() -> Result<()> {
         wait_for_text(log, "screen: The desktop is open")?;
         see(qmp, "the empty desktop", is_empty_desktop)?;
 
-        // The first program in the Start menu shows files.
-        press(qmp, &["f10", "down", "ret"])?;
-        see(qmp, "Files", |pixel| pixel(700, 500) == CONTENT && pixel(230, 500) == CARD)?;
-        hand.drag(qmp, (600, 90), (500, 60))?;
-        see(qmp, "the moved window", |pixel| pixel(130, 500) == CARD)?;
-        hand.drag(qmp, (500, 60), (0, 400))?;
-        see(qmp, "the window on the left", |pixel| pixel(20, 715) == CARD)?;
-        // Double-click makes it as large as possible, and the cross closes it.
-        hand.click(qmp, 300, 20)?;
-        hand.click(qmp, 300, 20)?;
-        see(qmp, "the large window", |pixel| pixel(1260, 500) == CONTENT)?;
-        hand.click(qmp, 1255, 20)?;
-        wait_for_text(log, "(files): Some(Finished(0))")?;
-        see(qmp, "the desktop without the window", is_empty_desktop)?;
+        move_a_window(qmp, log, &mut hand)?;
 
         // Search finds programs. The second page is about the clock, and its
         // first control after the seven pages is the kind of clock.
@@ -607,7 +616,6 @@ fn check_desktop() -> Result<()> {
 /// Works with the programs that come with the desktop, and looks at the files
 /// that this leaves behind.
 fn check_apps() -> Result<()> {
-    const CONTENT: [u8; 3] = [0x09, 0x09, 0x0b];
     let disk = build_image(&["input-test"], First::Terminal)?;
     let actions: Actions = &|qmp, log| {
         let mut hand = Hand { x: 640, y: 400 };

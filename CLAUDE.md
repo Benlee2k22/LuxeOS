@@ -5,8 +5,8 @@ The owner works on Windows. Tagline: "More performance. Less noise."
 
 ## Status
 
-Phases 1 to 10 are complete at version 0.0.10. **Do not start Phase 11 until the
-owner says so.** The task list for it is in ROADMAP.md.
+Phases 1 to 10 are complete. Phase 11 comes in parts: USB is done at version 0.0.11,
+and ROADMAP.md lists the rest. **Stop for review after each part.**
 
 **The secret key** that signs packages is in `signing-key/luxe-os.key` on the owner's PC,
 in their `Documents\luxe-os` folder. Copy it into your own `signing-key/` before you
@@ -14,7 +14,7 @@ build. Git ignores it. Never commit, print or publish it, and never make a new o
 every installed Luxe OS would refuse the next update. Without it, everything builds,
 but the disk has no packages.
 
-Packages are not on the internet yet. Publishing them needs the owner's yes.
+Packages are not on the internet yet. The owner was asked and does not want that now.
 
 The owner tests in VirtualBox 7.2 on Windows (Ryzen 7 3700X). After each update,
 replace `build/virtualbox/luxe-os.vdi` in their `Documents\luxe-os` folder, so
@@ -124,6 +124,9 @@ allowed pushing finished phases to `main`.
 - `rustls` must see the bytes of a record again until it says how many to discard. Do
   not clear them after an error, or it panics.
 - QEMU's `-nic` gives virtio cards no interrupts. Use `-netdev` and `-device`.
+- After changes to the USB driver, plug devices in and out at random moments, also while
+  a file is being read. QEMU deletes a `-drive` with its device, so use `-blockdev`.
+- The thread that listens to USB keyboards must never wait for anything else.
 - Interrupt handlers must not allocate memory or draw.
 - The `input-test` build copies the screen to the log as lines with `screen:`.
 - Never log typed text outside the `input-test` feature. It is private.

@@ -31,6 +31,7 @@
 | `memory/` | `luxe-memory` | Page allocator and heap |
 | `drivers/keyboard/` | `luxe-keyboard` | Scan codes to keys, no unsafe code |
 | `drivers/mouse/` | `luxe-mouse` | Mouse packets to movements, no unsafe code |
+| `drivers/usb/` | `luxe-usb` | What USB devices say about themselves, their reports and the language of sticks, no unsafe code |
 | `drivers/pci/` | `luxe-pci` | PCI device search and settings, no unsafe code |
 | `filesystem/block/` | `luxe-block` | Disk interface, cache and partitions, no unsafe code |
 | `filesystem/fat32/` | `luxe-fat32` | FAT32, no unsafe code |
@@ -127,7 +128,7 @@ start-up and panics if one is.
 
 From bottom to top:
 
-1. **Drivers** (`kernel/src/drivers`) for SATA, virtio and NVMe. A thread that
+1. **Drivers** (`kernel/src/drivers`) for SATA, virtio, NVMe and USB. A thread that
    waits for a disk sleeps until the disk sends an interrupt. It also looks once
    per millisecond, so a lost interrupt costs time but nothing else.
 2. **Cache.** Recently used parts of a disk stay in memory. Writes go to the disk
@@ -145,6 +146,25 @@ From bottom to top:
 The filesystem and the cache know nothing about the kernel. The build tool uses
 the same code to create disk images, and unit tests run it against a simple model
 and `fsck.fat`.
+
+## USB
+
+1. `kernel/src/drivers/xhci.rs` talks to the controller. It knows rings, slots and
+   transfers, and nothing about what is plugged in.
+2. `kernel/src/drivers/usb.rs` finds out what a device is. Each controller has two
+   threads: one for the ports and hubs, which may have to wait, and one for keyboards
+   and mice, which never waits. Reading a stick happens in the thread that needs the
+   file.
+3. `luxe-usb` reads everything that a device says. A device can be broken or hostile,
+   so this part has no unsafe code and is tested on its own.
+
+Keys become the same codes as those of PS/2 keyboards, so the rest of the system sees
+no difference. Whoever waits for a device also watches its port, because controllers do
+not report transfers to something that was pulled out.
+
+Disks inside of the computer come first. Only without Luxe OS on any of them does the
+start-up wait for USB. All other sticks become guests: `/usb` shows the first one with
+FAT32, read-only.
 
 ## Packages
 

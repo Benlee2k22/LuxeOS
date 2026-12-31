@@ -10,8 +10,8 @@ quote 1.0.47 (MIT OR Apache-2.0)
 rsa 0.10.0 (MIT OR Apache-2.0)
 serde 1.0.230 (MIT OR Apache-2.0)
 serde_core 1.0.230 (MIT OR Apache-2.0)
-syn 2.0.119 (MIT OR Apache-2.0)
 syn 3.0.13 (MIT OR Apache-2.0)
+syn 2.0.119 (MIT OR Apache-2.0)
 thiserror 2.0.28 (MIT OR Apache-2.0)
 unicode-ident 1.0.27 ((MIT OR Apache-2.0) AND Unicode-3.0)
 ================================================================================
@@ -826,10 +826,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ================================================================================
-getrandom 0.4.4 (MIT OR Apache-2.0)
+getrandom 0.2.17 (MIT OR Apache-2.0)
 ================================================================================
 
-Copyright (c) 2018-2026 The rust-random Project Developers
+Copyright (c) 2018-2024 The rust-random Project Developers
 Copyright (c) 2014 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -857,10 +857,10 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ================================================================================
-getrandom 0.2.17 (MIT OR Apache-2.0)
+getrandom 0.4.4 (MIT OR Apache-2.0)
 ================================================================================
 
-Copyright (c) 2018-2024 The rust-random Project Developers
+Copyright (c) 2018-2026 The rust-random Project Developers
 Copyright (c) 2014 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.11 (31 December 2026)
+
+The first part of phase 11: USB.
+
+- A driver for USB 3 controllers (xHCI), which also handle all older devices
+- USB keyboards, mice and tablets, also behind hubs, and next to PS/2 ones
+- Everything can be plugged in and pulled out at any time
+- Luxe OS starts from a USB stick and keeps its files there
+- Sticks of other computers show up in Files under "USB stick", and in the terminal
+  as `/usb`. Luxe OS only reads them and never writes to them
+- Fixed: a virtual machine that stood still for a moment during the start could keep
+  Luxe OS from starting
+- Fixed: the check for lost memory at the start could fail when a device was found at
+  the same moment
+
 ## 0.0.10 (31 December 2026)
 
 - Luxe Store: find, install, open, update and remove programs

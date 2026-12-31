@@ -16,10 +16,11 @@ use luxe_graphics::{Rect, palette};
 use luxe_keyboard::{Decoder, Key};
 use luxe_mouse::Report;
 use luxe_terminal::{Cell, Style, Terminal};
+use luxe_usb::pointer::Movement;
 
 use crate::arch::{percpu, ps2};
 use crate::display::{DISPLAY, Display};
-use crate::drivers::vmmdev;
+use crate::drivers::{usb, vmmdev};
 use crate::mutex::Mutex;
 use crate::process;
 use crate::sched::{self, Priority, Thread};
@@ -250,7 +251,9 @@ impl Console {
 /// Turns reports of the mouse into events.
 struct Mouse {
     decoder: luxe_mouse::Decoder,
+    /// What is pressed on the PS/2 mouse and on those with USB.
     buttons: u8,
+    usb_buttons: u8,
     position: Option<(u16, u16)>,
 }
 
@@ -266,10 +269,25 @@ impl Mouse {
                 screen::send(InputEvent::Motion { x: report.x, y: report.y });
             }
             self.follow_position();
-            self.press(report);
+            Self::press(&mut self.buttons, report);
         }
         if any {
             self.follow_position();
+        }
+        while let Some(movement) = usb::next_movement() {
+            let report = match movement {
+                Movement::Relative(report) => report,
+                Movement::Absolute(position, report) => {
+                    if let Some((x, y)) = position {
+                        screen::send(InputEvent::Position { x, y });
+                    }
+                    report
+                }
+            };
+            if (report.x, report.y) != (0, 0) {
+                screen::send(InputEvent::Motion { x: report.x, y: report.y });
+            }
+            Self::press(&mut self.usb_buttons, report);
         }
     }
 
@@ -281,14 +299,14 @@ impl Mouse {
         self.position = new;
     }
 
-    fn press(&mut self, report: Report) {
+    fn press(buttons: &mut u8, report: Report) {
         for button in 0..3 {
             let pressed = report.buttons >> button & 1 != 0;
-            if pressed != (self.buttons >> button & 1 != 0) {
+            if pressed != (*buttons >> button & 1 != 0) {
                 screen::send(InputEvent::Button { button, pressed });
             }
         }
-        self.buttons = report.buttons;
+        *buttons = report.buttons;
         if report.wheel != 0
             && !screen::send(InputEvent::Wheel { steps: report.wheel })
             && let Some(console) = CONSOLE.lock().as_mut()
@@ -303,6 +321,7 @@ fn run(layout: Option<Layout>, memory: MemoryAtStart, has_wheel: Option<bool>) {
     let mut mouse = Mouse {
         decoder: luxe_mouse::Decoder::new(has_wheel == Some(true)),
         buttons: 0,
+        usb_buttons: 0,
         position: None,
     };
     let mut picture = layout.map(Picture::new);
@@ -311,7 +330,7 @@ fn run(layout: Option<Layout>, memory: MemoryAtStart, has_wheel: Option<bool>) {
     loop {
         let mut stop = false;
         let mut keys = false;
-        while let Some(byte) = ps2::next_byte() {
+        while let Some(byte) = ps2::next_byte().or_else(usb::next_key_byte) {
             let Some(event) = keyboard.push(byte) else { continue };
             if screen::is_taken() {
                 let modifiers = keyboard.modifiers();
@@ -354,7 +373,7 @@ fn run(layout: Option<Layout>, memory: MemoryAtStart, has_wheel: Option<bool>) {
 
         sched::wait(Some(next_figures));
         // Several changes in a short time become one picture.
-        while timer::now() < start + FRAME && !ps2::has_bytes() {
+        while timer::now() < start + FRAME && !ps2::has_bytes() && !usb::has_input() {
             sched::wait(Some(start + FRAME));
         }
     }

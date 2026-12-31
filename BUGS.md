@@ -4,8 +4,8 @@
 
 | # | Problem | Plan |
 |---|---|---|
-| 1 | Only PS/2 keyboards and mice work. Virtual machines and most laptops have them, but USB ones do not work. | Phase 11 |
-| 2 | Not tested on physical hardware, by design. | Phase 11 |
+| 1 | USB needs a USB 3 controller (xHCI). Those for USB 1 and 2 alone (UHCI, OHCI, EHCI) have no driver. PCs since about 2013 have the right one. In VirtualBox, it has to be chosen in the USB settings of the machine. | When somebody needs an older one |
+| 2 | Not tested on physical hardware, by design. The USB driver has only met the two controllers of QEMU, and neither real devices nor VirtualBox. | When the owner decides to |
 | 3 | Not tested with QEMU on Windows. `run.cmd` and the Windows paths in `xtask` are written but have not been run. | Next session on Windows |
 | 4 | QEMU has only been tested with software emulation, not with KVM or WHPX. | When a machine with either is available |
 | 5 | The bootloader refuses firmware that uses 5-level paging. It shows a message. | Phase 11 |
@@ -16,13 +16,12 @@
 | 11 | All cores share one queue of threads and one lock. That is fine for some 16 cores, but not for very many. | Phase 14 |
 | 12 | Freeing kernel stacks and program memory interrupts all cores. With more virtual cores than real ones, this gets slow. | Phase 14 |
 | 13 | A power cut while files change can leave some disk space marked as used. No file is harmed. On the boot partition, the next update of the system frees it. For your files, nothing does yet. | Phase 12, with the disk tools of the installer |
-| 14 | Only SATA, virtio and NVMe disks with sectors of 512 bytes work. No IDE, USB or CD drives. | Phase 11 |
+| 14 | Only SATA, virtio, NVMe and USB disks with sectors of 512 bytes work. No IDE or CD drives. | Later |
 | 15 | Each disk handles one request at a time. | Phase 14 |
 | 16 | FAT32 has no permissions. The kernel keeps installed programs away from files that they may not use, but programs of the system may still change every file outside of `/system` and `/programs`. Files are limited to 4 GB. | Own filesystem, to be decided with Phase 12 |
 | 18 | Combined characters, emoji and scripts such as Arabic or Chinese are not shown. The fonts have Latin letters. | When the fonts exist |
 | 19 | When a program in the background writes while a command of several rows is being typed, the first rows of that command stay on the screen. | Later, terminal |
 | 20 | `search`, `count` and `write` read their whole input into memory, so 64 MB is the limit. | When it matters |
-| 21 | The driver for VirtualBox's own mouse has never run, because QEMU has no such device. If the device is missing or refuses, the PS/2 mouse is used, and VirtualBox captures the mouse after a click. | The owner's next test |
 | 22 | Pictures are not in step with the screen's refresh, so fast movements can tear. UEFI screens offer no signal for it. | Phase 11, graphics drivers |
 | 23 | Everything is drawn by the processor. There is no graphics acceleration. | Phase 11 |
 | 33 | In VirtualBox, disks send no interrupts, because the PIIX3 chipset has no messages (MSI). The kernel looks every 60 µs instead. | Phase 11, interrupts over the I/O APIC |
@@ -38,7 +37,6 @@
 | 36 | Photos needs about four bytes of memory for every pixel, and a program may use 256 MB. Pictures above 24 million pixels are refused. Of animated pictures, only the first one shows. | When it matters |
 | 37 | The Task Manager cannot show the graphics processor, temperatures or services, and cannot change priorities. | With the parts it depends on |
 | 38 | Ending a program in the Task Manager does not ask that program. What it has not saved is lost. The Task Manager says so first. | None needed |
-| 39 | The Intel network card has only been tried in QEMU, not in VirtualBox. | The owner's next test |
 | 40 | The Intel cards 8254x cannot send interrupts as messages. The kernel looks for new frames every 10 ms when it is quiet, and every 0.3 ms when it is busy. That costs about 0.1% of a processor. | Phase 11, interrupts over the I/O APIC |
 | 41 | There is no IPv6. | When it matters |
 | 42 | Programs cannot accept connections, neither from outside nor from this computer. Luxe OS does not answer to ping. | When something needs it. It also needs rules for who may do that |
@@ -55,11 +53,20 @@
 | 53 | An update cannot replace the small program that chooses between the two copies of the system. | Phase 12 |
 | 54 | A new version that hangs instead of stopping with an error needs two restarts by hand before the old one comes back. | Phase 11, with a watchdog |
 | 55 | Packages are not split by processor, because there is only one kind so far. | With ARM64 |
+| 56 | Files on sticks of other computers can be read and not changed, and only on FAT32. exFAT and NTFS, which many large sticks have, do not work. | Later, writing needs a safe way to pull a stick out |
+| 57 | Only the first stick shows its files. A second one shows up when it is plugged in again after the first is gone. | Later |
+| 58 | If a computer has Luxe OS on its disk and on a stick, the files of the disk are used, even after starting from the stick. | Phase 12, the installer |
+| 59 | Keys for volume and other extras of USB keyboards do nothing, and the lights for Caps Lock stay dark. | Later |
+| 60 | No USB sound, cameras, game controllers, Bluetooth or Wi-Fi. | Later parts of phase 11 |
 
 ## Fixed
 
 | Problem | Cause | Fix |
 |---|---|---|
+| Keyboards stood still for up to a minute, and sticks were missed, only during the work on 0.0.11 (found by pulling devices out at random) | Requests to a device that was gone each waited for five seconds | The driver looks at the port while it waits, and keyboards have a thread of their own |
+| The start-up check for lost memory failed now and then with USB (found by the boot test) | A device that was found at that moment took memory | Only a loss that happens every time counts |
+| Luxe OS refused to start if the virtual machine stood still for a moment while the clock was measured (found by freezing it on purpose) | One failed measurement was final | It is repeated up to five times. Two checks that had time limits are more patient |
+| The two items about the Intel network card and VirtualBox's mouse, which had only been tried in QEMU or not at all | | Both work in VirtualBox on the owner's PC |
 | Shutting down stopped with a kernel error, only during the work on 0.0.10 (found by the boot test) | A lock was still held while waiting for the disk | It is released first |
 | The boot test sometimes found an awake processor | It looked once and could hit a short moment of work | It looks up to ten times. A busy processor never sleeps |
 | New connections sometimes waited for up to two seconds (found in a recording of the traffic) | What arrived in the last step of a round was only noticed at the next regular look | The service goes on until nothing changes any more |
