@@ -17,6 +17,7 @@ pub const KEYBOARD: u8 = 0x31;
 pub const RESCHEDULE: u8 = 0x32;
 /// From another processor: forget old address translations.
 pub const FLUSH: u8 = 0x33;
+pub const MOUSE: u8 = 0x34;
 /// Messages from storage devices.
 pub const DEVICE_FIRST: u8 = 0x40;
 pub const DEVICE_COUNT: u8 = 16;
@@ -235,7 +236,7 @@ extern "sysv64" fn dispatch(frame: &Frame) {
                     timer::on_interrupt();
                     reschedule = true;
                 }
-                KEYBOARD => ps2::on_interrupt(),
+                KEYBOARD | MOUSE => ps2::on_interrupt(),
                 RESCHEDULE => reschedule = true,
                 FLUSH => tlb::poll(),
                 vector @ DEVICE_FIRST..DEVICE_END => {

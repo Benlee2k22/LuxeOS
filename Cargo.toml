@@ -4,7 +4,11 @@ members = [
     "architecture/acpi",
     "bootloader",
     "bootloader/protocol",
+    "desktop/client",
+    "desktop/protocol",
+    "desktop/windows",
     "drivers/keyboard",
+    "drivers/mouse",
     "drivers/pci",
     "filesystem/block",
     "filesystem/fat32",
@@ -16,6 +20,7 @@ members = [
     "sdk",
     "sdk/abi",
     "terminal",
+    "ui",
     "userspace/programs",
     "userspace/shell",
 ]
@@ -24,7 +29,7 @@ members = [
 default-members = ["scripts/xtask"]
 
 [workspace.package]
-version = "0.0.5"
+version = "0.0.6"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-only"
@@ -36,15 +41,20 @@ luxe-abi = { path = "sdk/abi" }
 luxe-acpi = { path = "architecture/acpi" }
 luxe-block = { path = "filesystem/block" }
 luxe-boot-protocol = { path = "bootloader/protocol" }
+luxe-desktop-protocol = { path = "desktop/protocol" }
 luxe-fat32 = { path = "filesystem/fat32" }
 luxe-graphics = { path = "graphics" }
 luxe-keyboard = { path = "drivers/keyboard" }
 luxe-memory = { path = "memory" }
+luxe-mouse = { path = "drivers/mouse" }
 luxe-pci = { path = "drivers/pci" }
 luxe-scheduler = { path = "scheduler" }
 luxe-sdk = { path = "sdk" }
 luxe-shell = { path = "userspace/shell" }
 luxe-terminal = { path = "terminal" }
+luxe-ui = { path = "ui" }
+luxe-window = { path = "desktop/client" }
+luxe-window-manager = { path = "desktop/windows" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

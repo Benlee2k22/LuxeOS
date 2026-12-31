@@ -6,10 +6,42 @@ Only real measurements go in this file, with the setup they came from.
 
 | Target | Goal | Status |
 |---|---|---|
-| Desktop idle memory | below 500 MB, stretch 250 MB | No desktop yet |
-| Idle CPU use | below 1% | No desktop yet |
+| Desktop idle memory | below 500 MB, stretch 250 MB | 15.1 MB with one window in QEMU. The desktop is far from complete |
+| Idle CPU use | below 1% | 0.01% with one window in QEMU |
 | Base installation | below 3 GB | No installer yet |
 | Boot time | below 5 s on suitable hardware | Not measured on hardware |
+
+## 0.0.6 (31 December 2026)
+
+Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.
+
+| Machine | Firmware | Bootloader | Kernel |
+|---|---|---|---|
+| 512 MB, 2 CPUs, 1280×800, virtio | 1371 ms | 26 ms | 531 ms |
+| 128 MB, 1 CPU, 1024×768, SATA | 1393 ms | 18 ms | 633 ms |
+| 6 GB, 4 CPUs, 1920×1080, NVMe | 1467 ms | 30 ms | 1152 ms |
+| 512 MB, 2 CPUs, 2880×1800, SATA | 1470 ms | 33 ms | 552 ms |
+
+- Memory in use at 1280×800 with the desktop and one window: 15.1 MB, compared to
+  about 7 MB in the terminal.
+- Idle desktop with one window: 99.99% of the time asleep, 1 wake-up in two
+  seconds.
+- Drawing one picture of the desktop at 1280×800 took 1.1 ms on average and 7.2 ms
+  at most, over 59 pictures while a test moved a window and clicked. This is the
+  time inside the desktop program, from the first change to the last pixel sent to
+  the screen, without the time that other programs need for their own windows. The
+  goal of 60 pictures per second leaves 16.7 ms.
+- The kernel file is 1,155 KB. The desktop program has 147 KB, Controls 134 KB and
+  Sketch 86 KB, without fonts and logo.
+
+Reliability:
+
+- 100 starts out of 100 passed all checks: 28 each with 2, 4 and 8 processors, 16
+  with 16.
+- Four soak tests with 24,434 random mouse movements, clicks and keys opened 33
+  desktops and 84 windows. No program failed and the kernel reported no error. The
+  terminal used the same memory after 3 desktops as after 7.
+- 12 more power cuts while programs changed files. `fsck.fat` found no damage.
 
 ## 0.0.5 (30 December 2026)
 

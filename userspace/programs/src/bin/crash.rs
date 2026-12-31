@@ -6,7 +6,7 @@
 use core::arch::asm;
 use core::hint::black_box;
 
-use luxe_sdk::{arguments, print};
+use luxe_sdk::{abi, arguments, call, print};
 
 luxe_sdk::program!(main);
 
@@ -42,6 +42,14 @@ fn main() {
             10 => asm!("div {0:r}", in(reg) 0u64, inout("rax") 1u64 => _, inout("rdx") 0u64 => _),
             11 => asm!("jmp {}", in(reg) 0x8000_0000_0000_0000u64),
             12 => asm!("int 0x30"),
+            // The screen, after giving it back.
+            13 => {
+                let mut screen = [0; abi::Screen::SIZE];
+                let taken = call(abi::TAKE_SCREEN, [screen.as_mut_ptr() as u64, 0, 0, 0]);
+                let _ = call(abi::CLOSE, [taken.unwrap_or(0), 0, 0, 0]);
+                let address = abi::Screen::from_bytes(&screen).address;
+                (address as *mut u32).write_volatile(0xffffff);
+            }
             _ => print!("There is no such rule"),
         }
     }

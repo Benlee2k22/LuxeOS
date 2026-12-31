@@ -8,9 +8,9 @@ A phase is done when its features work in a real boot and the tests pass.
 | 2 | Kernel and memory | Done |
 | 3 | Multitasking | Done |
 | 4 | Storage | Done |
-| 5 | Command line | Done, waiting for review |
-| 6 | Graphics engine | Next |
-| 7 | Desktop environment | Planned |
+| 5 | Command line | Done |
+| 6 | Graphics engine | Done, waiting for review |
+| 7 | Desktop environment | Next |
 | 8 | Native applications | Planned |
 | 9 | Networking | Planned |
 | 10 | Package management | Planned |
@@ -83,11 +83,20 @@ Tabs and themes follow with the windows of Phase 8.
 
 ## Phase 6: graphics engine
 
-1. Mouse support
-2. Shapes, pictures and text for programs
-3. Font rendering at any size
-4. Compositor that draws only what has changed
-5. Window manager
-6. The first native interface elements
+- [x] Mouse support: PS/2, and VirtualBox's own mouse (not tested yet)
+- [x] Shapes, pictures, shadows and text for programs
+- [x] Font rendering at any size from TrueType files
+- [x] Shared memory and messages between programs
+- [x] Compositor that draws only what has changed
+- [x] Window manager: move, resize, hide, close, half and full screen
+- [x] The first native interface elements
+
+## Phase 7: desktop environment
+
+1. Desktop with a wallpaper, opened at start-up
+2. Taskbar with open windows, clock and status
+3. Start menu with search, and starting programs from it
+4. Notifications and quick settings
+5. Short animations, with a setting that turns all effects off
 
 Later phases follow the project brief and get a detailed list when they start.

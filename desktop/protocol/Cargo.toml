@@ -1,0 +1,16 @@
+[package]
+name = "luxe-desktop-protocol"
+description = "Messages between programs with windows and the compositor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+luxe-abi.workspace = true
+luxe-graphics.workspace = true
+
+[lints]
+workspace = true

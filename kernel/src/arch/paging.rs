@@ -12,6 +12,9 @@ const USER: u64 = 1 << 2;
 const WRITE_THROUGH: u64 = 1 << 3;
 const NO_CACHE: u64 = 1 << 4;
 const LARGE: u64 = 1 << 7;
+/// Chooses entry 4 of the attribute table. Only for the lowest level, where this
+/// bit does not mean "large".
+const WRITE_COMBINING: u64 = 1 << 7;
 const NO_EXECUTE: u64 = 1 << 63;
 const ADDRESS_MASK: u64 = 0x000f_ffff_ffff_f000;
 
@@ -72,6 +75,8 @@ pub enum Kind {
     Code,
     /// Memory of a program.
     Program { write: bool, execute: bool },
+    /// Screen memory for a program: writes are collected and never cached.
+    Screen,
 }
 
 /// The entry for `virt` in the lowest table. With `new_table`, missing tables
@@ -129,6 +134,7 @@ pub unsafe fn map(
             Kind::Memory => WRITABLE | NO_EXECUTE,
             Kind::Device => WRITABLE | NO_EXECUTE | NO_CACHE | WRITE_THROUGH,
             Kind::Code => 0,
+            Kind::Screen => USER | WRITABLE | NO_EXECUTE | WRITE_COMBINING,
             Kind::Program { write: true, .. } => USER | WRITABLE | NO_EXECUTE,
             Kind::Program { execute: true, .. } => USER,
             Kind::Program { .. } => USER | NO_EXECUTE,

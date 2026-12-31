@@ -5,10 +5,11 @@ More performance. Less noise.
 Luxe OS is a new operating system written in Rust, with its own kernel. It is
 not based on Linux, Windows or any other system.
 
-![The Luxe OS terminal in QEMU](docs/screenshots/phase-5-terminal.png)
+![Two windows on the Luxe OS desktop in QEMU](docs/screenshots/phase-6-desktop.png)
 
-**Version 0.0.5 has a terminal.** Type commands, combine them, work with files and
-folders, watch what is running and turn the computer off. There is no desktop yet.
+**Version 0.0.6 has windows and a mouse.** Luxe OS starts with its terminal. Type
+`desktop` to open the first two programs with windows. A taskbar, a start menu and
+everyday apps do not exist yet.
 See [ROADMAP.md](ROADMAP.md).
 
 ## Run it
@@ -58,6 +59,24 @@ commands, Ctrl+C stops a command and Page Up scrolls.
 The shell keeps earlier commands in `/settings/history.txt`, on this disk only. A
 line that starts with a space is not kept, and `history clear` forgets all.
 
+### Windows
+
+`desktop` opens a window with controls. Click the empty background, or press F10,
+for the menu: it opens **Sketch**, a small drawing program, and leads back to the
+terminal.
+
+| Action | Mouse | Keyboard |
+|---|---|---|
+| Move a window | Drag its title | |
+| Change its size | Drag an edge or corner | |
+| Half of the screen | Drag it to the left or right edge | Ctrl+Alt+Left, Ctrl+Alt+Right |
+| Whole screen | Drag it to the top, or double-click its title | Ctrl+Alt+Up |
+| Back to normal, then hide | | Ctrl+Alt+Down |
+| Next window | Click it, or use the menu | Alt+Tab |
+| Close | The cross | Alt+F4 |
+
+Ctrl+Alt+Backspace ends the desktop if it ever stops reacting.
+
 ## Documents
 
 | File | Contents |
@@ -77,4 +96,5 @@ its source code under the same licence. It comes without any warranty. See
 [LICENSE](LICENSE).
 
 The Geist typeface is used under the SIL Open Font License
-(`assets/fonts/source/LICENSE.txt`).
+(`assets/fonts/source/LICENSE.txt`). The licence is also on the disk, next to the
+fonts in `/system/fonts`.

@@ -1,0 +1,12 @@
+[package]
+name = "luxe-mouse"
+description = "Turns the bytes of a PS/2 mouse into movements"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

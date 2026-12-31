@@ -6,12 +6,16 @@ pub enum Kind {
     Console = 2,
     Pipe = 3,
     Program = 4,
+    /// Shared memory.
+    Memory = 5,
+    /// Something that gives messages.
+    Channel = 6,
 }
 
 /// Describes a file, a folder or something else that is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Info {
-    /// In bytes. 0 for everything but files.
+    /// In bytes. 0 for everything but files and shared memory.
     pub size: u64,
     /// Seconds since the start of 1970, in local time. See [`crate::Date`].
     pub modified: u64,
@@ -42,7 +46,9 @@ impl Info {
             1 => Kind::Folder,
             2 => Kind::Console,
             3 => Kind::Pipe,
-            _ => Kind::Program,
+            4 => Kind::Program,
+            5 => Kind::Memory,
+            _ => Kind::Channel,
         };
         Self { size, modified, kind }
     }
@@ -54,7 +60,8 @@ mod tests {
 
     #[test]
     fn info_survives_the_way_through_memory() {
-        for kind in [Kind::File, Kind::Folder, Kind::Console, Kind::Pipe, Kind::Program] {
+        use Kind::*;
+        for kind in [File, Folder, Console, Pipe, Program, Memory, Channel] {
             let info = Info { size: 1 << 40, modified: 77, kind };
             assert_eq!(Info::from_bytes(&info.to_bytes()), info);
         }

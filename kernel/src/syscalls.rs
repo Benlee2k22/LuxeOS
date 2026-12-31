@@ -9,9 +9,11 @@ use core::sync::atomic::Ordering;
 use luxe_abi::{self as abi, Error, Info, Kind};
 
 use crate::arch::percpu;
+use crate::channels::{self, Message};
 use crate::files::{self, File, Opened};
+use crate::memory::SharedMemory;
 use crate::process::{self, Ending, Handle, Item, Launch, Process, StartError};
-use crate::{console, power, reports, sched, streams, timer};
+use crate::{console, power, reports, sched, screen, streams, timer};
 
 /// Most bytes that one call moves to or from a file.
 const LARGEST_PIECE: u64 = 256 * 1024;
@@ -88,6 +90,12 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
                 Item::Console => info.kind = Kind::Console,
                 Item::Reader(_) | Item::Writer(_) | Item::Text(_) => {}
                 Item::Process(_) => info.kind = Kind::Program,
+                Item::Shared(shared) => {
+                    info = Info { size: shared.size(), modified: 0, kind: Kind::Memory };
+                }
+                Item::Listener(_) | Item::Channel(_) | Item::Screen(_) => {
+                    info.kind = Kind::Channel;
+                }
             }
             process.write(b, &info.to_bytes())?;
         }
@@ -149,6 +157,47 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
             _ => return Err(Error::BadValue),
         },
         abi::DATE => return Ok(files::seconds_now()),
+        abi::SHARE => {
+            if a == 0 || a > abi::LARGEST_SHARED {
+                return Err(Error::BadValue);
+            }
+            let shared = Arc::new(SharedMemory::new(a).ok_or(Error::OutOfMemory)?);
+            return process.add_handle(Handle::new(Item::Shared(shared), true));
+        }
+        abi::MAP_SHARED => return process.map_shared(shared_memory(process, a)?),
+        abi::SERVE => {
+            let listener = channels::serve(text(process, a, b, abi::LONGEST_SERVICE)?)?;
+            return process.add_handle(Handle::new(Item::Listener(listener), false));
+        }
+        abi::CONNECT => {
+            let channel = channels::connect(&text(process, a, b, abi::LONGEST_SERVICE)?)?;
+            return process.add_handle(Handle::new(Item::Channel(channel), true));
+        }
+        abi::ACCEPT => {
+            let handle = process.handle(a)?;
+            let Item::Listener(listener) = &handle.item else { return Err(Error::WrongKind) };
+            let channel = listener.accept()?;
+            return process.add_handle(Handle::new(Item::Channel(channel), true));
+        }
+        abi::SEND => {
+            let handle = process.handle(a)?;
+            let Item::Channel(channel) = &handle.item else { return Err(Error::WrongKind) };
+            if c > abi::LONGEST_MESSAGE as u64 {
+                return Err(Error::BadValue);
+            }
+            let mut bytes = files::buffer(c as usize)?;
+            process.read(b, &mut bytes)?;
+            let shared = if d == abi::NO_HANDLE { None } else { Some(shared_memory(process, d)?) };
+            channel.send(Message { bytes, shared })?;
+        }
+        abi::RECEIVE => return receive(process, a, b, c, d),
+        abi::WAIT_ANY => return wait_any(process, a, b, c),
+        abi::TAKE_SCREEN => {
+            let (owner, mut memory) = screen::take(process)?;
+            memory.screen.address = process.map_screen(&memory)?;
+            process.write(a, &memory.screen.to_bytes())?;
+            return process.add_handle(Handle::new(Item::Screen(owner), false));
+        }
         _ => return Err(Error::UnknownCall),
     }
     Ok(0)
@@ -240,7 +289,7 @@ fn write(process: &Process, handle: &Handle, offset: u64, from: &[u8]) -> Result
             }
             Ok(())
         }
-        Item::Reader(_) | Item::Folder(_) | Item::Process(_) => Err(Error::WrongKind),
+        _ => Err(Error::WrongKind),
     }
 }
 
@@ -321,4 +370,71 @@ fn wait(process: &Process, handle: u64, address: u64, length: u64) -> Result<u64
     bytes.extend(reason.bytes().take(abi::LONGEST_ENDING - bytes.len()));
     process.write(address, &bytes)?;
     Ok(bytes.len() as u64)
+}
+
+fn shared_memory(process: &Process, number: u64) -> Result<Arc<SharedMemory>, Error> {
+    match &process.handle(number)?.item {
+        Item::Shared(shared) => Ok(shared.clone()),
+        _ => Err(Error::WrongKind),
+    }
+}
+
+/// Copies the next message to a program. Memory that comes with it gets a new
+/// handle, whose number goes to the address in `d`.
+fn receive(process: &Process, handle: u64, b: u64, c: u64, d: u64) -> Result<u64, Error> {
+    let handle = process.handle(handle)?;
+    let message = match &handle.item {
+        Item::Channel(channel) => channel.receive(usize::try_from(c).unwrap_or(usize::MAX))?,
+        Item::Screen(owner) => {
+            if c < abi::InputEvent::SIZE as u64 {
+                return Err(Error::BadValue);
+            }
+            Message { bytes: owner.next_event()?.to_bytes().into(), shared: None }
+        }
+        _ => return Err(Error::WrongKind),
+    };
+    process.write(b, &message.bytes)?;
+    let shared = match message.shared {
+        Some(shared) => process.add_handle(Handle::new(Item::Shared(shared), true))?,
+        None => abi::NO_HANDLE,
+    };
+    if d != 0 {
+        process.write(d, &shared.to_le_bytes())?;
+    }
+    Ok(message.bytes.len() as u64)
+}
+
+/// Waits until one of several handles has something, and returns its index.
+fn wait_any(process: &Process, address: u64, count: u64, until: u64) -> Result<u64, Error> {
+    if count > abi::OPEN_LIMIT as u64 {
+        return Err(Error::BadValue);
+    }
+    let mut numbers = files::buffer(count as usize * 8)?;
+    process.read(address, &mut numbers)?;
+    let handles: Vec<_> = numbers
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|number| process.handle(u64::from_le_bytes(*number)))
+        .collect::<Result<_, _>>()?;
+    let lists: Vec<_> = handles
+        .iter()
+        .map(|handle| match &handle.item {
+            Item::Channel(channel) => Ok(channel.changed()),
+            Item::Listener(listener) => Ok(listener.changed()),
+            Item::Screen(owner) => Ok(owner.changed()),
+            _ => Err(Error::WrongKind),
+        })
+        .collect::<Result<_, _>>()?;
+    let ready = || {
+        handles.iter().position(|handle| match &handle.item {
+            Item::Channel(channel) => channel.is_ready(),
+            Item::Listener(listener) => listener.is_ready(),
+            Item::Screen(owner) => owner.is_ready(),
+            _ => false,
+        })
+    };
+    let until = (until != abi::FOREVER).then_some(until);
+    let index = streams::wait_for_any(&lists, until, ready)?.ok_or(Error::NotReady)?;
+    Ok(index as u64)
 }

@@ -42,7 +42,14 @@ More tests type commands on the virtual keyboard, run and stop programs, let som
 of them crash, check that the kernel sleeps when idle, and cause three fatal errors on purpose. One checks the
 message for a damaged kernel. Another saves files, cuts the power, starts again
 from the same disk and looks for them, also from outside with `fsck.fat`. One more
-shuts down and restarts two kinds of machines from the inside. Logs and screenshots are in `build/`.
+shuts down and restarts two kinds of machines from the inside. The last uses the
+desktop with a virtual mouse and looks at the pixels. Logs and screenshots are in `build/`.
+
+## Writing a program with a window
+
+`userspace/programs/src/bin/gallery.rs` is the example to copy. Describe the
+window in `view`, change your data in `update`, and Luxe UI draws what is
+different.
 
 ## Writing a program
 

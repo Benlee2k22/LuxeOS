@@ -5,27 +5,7 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Key {
-    Character(char),
-    /// A letter together with Ctrl, always in lower case.
-    Control(char),
-    Enter,
-    Backspace,
-    Tab,
-    Escape,
-    Delete,
-    Insert,
-    Up,
-    Down,
-    Left,
-    Right,
-    Home,
-    End,
-    PageUp,
-    PageDown,
-    Function(u8),
-}
+pub use luxe_abi::{Key, Modifiers};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Event {
@@ -48,6 +28,8 @@ pub struct Decoder {
     alt_graph: bool,
     left_control: bool,
     right_control: bool,
+    left_alt: bool,
+    system: bool,
     caps_lock: bool,
 }
 
@@ -57,6 +39,9 @@ const RIGHT_SHIFT: u16 = 0x36;
 const CAPS_LOCK: u16 = 0x3a;
 const LEFT_CONTROL: u16 = 0x1d;
 const RIGHT_CONTROL: u16 = EXTENDED | 0x1d;
+const LEFT_ALT: u16 = 0x38;
+const LEFT_SYSTEM: u16 = EXTENDED | 0x5b;
+const RIGHT_SYSTEM: u16 = EXTENDED | 0x5c;
 const RIGHT_ALT: u16 = EXTENDED | 0x38;
 
 impl Decoder {
@@ -69,7 +54,19 @@ impl Decoder {
             alt_graph: false,
             left_control: false,
             right_control: false,
+            left_alt: false,
+            system: false,
             caps_lock: false,
+        }
+    }
+
+    /// The keys that are held down right now.
+    pub fn modifiers(&self) -> Modifiers {
+        Modifiers {
+            shift: self.left_shift || self.right_shift,
+            control: self.left_control || self.right_control,
+            alt: self.left_alt,
+            system: self.system,
         }
     }
 
@@ -106,6 +103,8 @@ impl Decoder {
             RIGHT_SHIFT => self.right_shift = pressed,
             LEFT_CONTROL => self.left_control = pressed,
             RIGHT_CONTROL => self.right_control = pressed,
+            LEFT_ALT => self.left_alt = pressed,
+            LEFT_SYSTEM | RIGHT_SYSTEM => self.system = pressed,
             RIGHT_ALT => self.alt_graph = pressed,
             CAPS_LOCK if pressed => self.caps_lock = !self.caps_lock,
             _ => {}

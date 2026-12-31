@@ -13,6 +13,7 @@ use core::arch::asm;
 use core::sync::atomic::{AtomicU64, Ordering};
 
 use luxe_sdk::files::{File, create_folder, list, remove, rename};
+use luxe_sdk::messages::{Channel, Listener, SharedPixels, wait_any};
 use luxe_sdk::programs::{Ending, Program};
 use luxe_sdk::streams::{ERRORS, OUTPUT, pipe};
 use luxe_sdk::{
@@ -84,6 +85,7 @@ fn main() {
     check_files(value);
     check_heap();
     check_programs(value);
+    check_channels(value);
     print!("All checks passed");
 }
 
@@ -197,4 +199,54 @@ fn check_programs(value: u64) {
     let Ok((reader, writer)) = pipe() else { return check(76, false) };
     drop(reader);
     check(77, writer.stream().write(b"nobody") == Err(Error::Closed));
+}
+
+/// Plays both sides of a service.
+fn check_channels(value: u64) {
+    let name = format!("check {}", process_id());
+    check(80, Channel::connect(&name).err() == Some(Error::NotFound));
+    let Ok(listener) = Listener::new(&name) else { return check(81, false) };
+    check(82, Listener::new(&name).err() == Some(Error::AlreadyExists));
+    check(83, listener.accept().err() == Some(Error::NotReady));
+    let Ok(client) = Channel::connect(&name) else { return check(84, false) };
+    let Ok(server) = listener.accept() else { return check(85, false) };
+
+    // Shared memory is the same on both sides, and starts empty.
+    let Ok(sent) = SharedPixels::new(5000) else { return check(86, false) };
+    let mut pixels = vec![1; 5000];
+    sent.copy_out(0, &mut pixels);
+    check(87, pixels.iter().all(|&pixel| pixel == 0));
+    pixels.fill(value as u32 ^ 0xa5a5);
+    sent.copy_in(0, &pixels);
+    check(88, client.send(b"picture", Some(&sent)).is_ok());
+    drop(sent);
+    check(89, wait_any(&[&listener, &server], None).is_ok());
+    let Ok((message, Some(handle))) = server.receive() else { return check(90, false) };
+    check(91, message == b"picture");
+    let Ok(received) = SharedPixels::open(handle) else { return check(92, false) };
+    let mut copy = vec![0; 5000];
+    received.copy_out(0, &mut copy);
+    check(93, received.len() >= 5000 && copy == pixels);
+
+    // Waiting ends in time when nothing comes.
+    let until = time() + 5000;
+    check(94, wait_any(&[&client], Some(until)).is_ok() && time() >= until);
+    // A side that does not listen cannot use up the memory.
+    let sent = (0..10_000).take_while(|_| server.send(&[7; 100], None).is_ok()).count();
+    check(95, sent < 10_000 && server.send(b"more", None) == Err(Error::NotReady));
+    check(96, client.send(&[0; abi::LONGEST_MESSAGE + 1], None).is_err());
+    let secret = 0xffff_ffff_8000_0000_u64;
+    // SAFETY: there is no such channel, and the kernel must refuse the address.
+    unsafe {
+        check(97, call(abi::SEND, [9999, secret, 16, abi::NO_HANDLE]) == Err(Error::BadHandle));
+        check(98, call(abi::SERVE, [secret, 16, 0, 0]) == Err(Error::BadAddress));
+    }
+
+    // What was sent still arrives after the other side is gone.
+    drop(server);
+    check(100, (0..sent).all(|_| client.receive().is_ok_and(|(m, _)| m == [7; 100])));
+    check(101, client.receive().err() == Some(Error::Closed));
+    check(102, client.send(b"anyone?", None) == Err(Error::Closed));
+    drop(listener);
+    check(103, Channel::connect(&name).err() == Some(Error::NotFound));
 }

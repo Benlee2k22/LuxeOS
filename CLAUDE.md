@@ -5,7 +5,7 @@ The owner works on Windows. Tagline: "More performance. Less noise."
 
 ## Status
 
-Phases 1 to 5 are complete at version 0.0.5. **Do not start Phase 6 until the
+Phases 1 to 6 are complete at version 0.0.6. **Do not start Phase 7 until the
 owner says so.** The task list for it is in ROADMAP.md.
 
 The owner tests in VirtualBox 7.2 on Windows (Ryzen 7 3700X). After each update,
@@ -77,6 +77,13 @@ allowed pushing finished phases to `main`.
 - Never drop an `Arc<Process>`, a handle or a thread while holding a `SpinLock`.
 - A new command needs an entry in `userspace/shell/src/commands.rs`, a program and
   its name in `PROGRAMS` in xtask. A unit test compares them.
+- The desktop trusts nothing that a client sends. Check sizes and places before
+  using them, and never wait for a client.
+- Pixels in shared memory can change at any time. Copy them, never keep references.
+- Mark every changed area as damage, including where something was before.
+  Forgotten areas leave traces that a full redraw hides.
+- QEMU has no VirtualBox mouse. `kernel/src/drivers/vmmdev.rs` can only be tested
+  on the owner's PC.
 - Interrupt handlers must not allocate memory or draw.
 - The `input-test` build copies the screen to the log as lines with `screen:`.
 - Never log typed text outside the `input-test` feature. It is private.

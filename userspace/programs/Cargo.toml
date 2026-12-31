@@ -9,8 +9,13 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+luxe-desktop-protocol.workspace = true
+luxe-graphics.workspace = true
 luxe-sdk.workspace = true
 luxe-shell.workspace = true
+luxe-ui.workspace = true
+luxe-window.workspace = true
+luxe-window-manager.workspace = true
 
 [lints]
 workspace = true

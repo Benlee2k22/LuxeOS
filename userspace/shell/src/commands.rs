@@ -80,6 +80,7 @@ pub const COMMANDS: &[Command] = &[
     built_in(System, "clear", "Clears the screen", &["cls"]),
     program(System, "restart", "Restarts the computer", &["reboot"]),
     program(System, "shutdown", "Turns the computer off", &["poweroff", "halt", "exit"]),
+    program(Programs, "desktop", "Opens the desktop with its windows", &["startx"]),
     program(Tests, "primes", "Counts primes on every core", &[]),
     program(Tests, "crash <0 to 12>", "Breaks a rule and gets stopped", &[]),
     program(Tests, "check", "Tests the kernel from inside a program", &[]),

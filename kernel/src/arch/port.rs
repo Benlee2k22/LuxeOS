@@ -57,6 +57,20 @@ pub unsafe fn write_16(address: u16, value: u16) {
     }
 }
 
+/// Writes to a 32-bit port.
+///
+/// # Safety
+///
+/// Writing this value must not break memory safety. If it makes a device use
+/// memory, that memory must be there for it.
+pub unsafe fn write_32(address: u16, value: u32) {
+    // SAFETY: guaranteed by the caller. The device may change memory, which the
+    // options do not rule out.
+    unsafe {
+        asm!("out dx, eax", in("dx") address, in("eax") value, options(nostack, preserves_flags));
+    }
+}
+
 /// Writes a 32-bit PCI configuration register.
 ///
 /// # Safety

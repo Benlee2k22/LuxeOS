@@ -5,6 +5,7 @@
 extern crate alloc;
 
 mod arch;
+mod channels;
 mod console;
 mod display;
 mod drivers;
@@ -17,6 +18,7 @@ mod power;
 mod process;
 mod reports;
 mod sched;
+mod screen;
 mod serial;
 mod start_screen;
 mod streams;
@@ -133,8 +135,11 @@ fn finish_start(
     model: InterruptModel,
     memory: MemoryAtStart,
 ) {
-    start_keyboard(&model, &mut screen);
+    let has_wheel = start_keyboard(&model, &mut screen);
     let devices = find_devices(&mut screen);
+    if let Some(name) = drivers::find_mouse(&devices) {
+        kinfo!("mouse: {name} tells its position");
+    }
     start_files(&devices, &mut screen);
     start_processors(info, &model, &mut screen);
 
@@ -169,7 +174,7 @@ fn finish_start(
         checks: (screen.passed(), Step::ALL.len()),
         ready,
     });
-    console::start(memory);
+    console::start(memory, has_wheel);
     kinfo!("waiting for events");
     run_shell();
 }
@@ -436,15 +441,28 @@ fn start_timer(
     true
 }
 
-fn start_keyboard(model: &InterruptModel, screen: &mut StartScreen) {
+/// Starts keyboard and mouse. Returns whether the mouse has a wheel, or `None`
+/// if there is no mouse.
+fn start_keyboard(model: &InterruptModel, screen: &mut StartScreen) -> Option<bool> {
     const KEYBOARD_LINE: usize = 1;
+    const MOUSE_LINE: usize = 12;
     if ps2::init().is_none() {
-        return screen.failed(Step::Keyboard, "No PS/2 keyboard found");
+        screen.failed(Step::Input, "No PS/2 keyboard found");
+        return None;
     }
-    match apic::connect(model, KEYBOARD_LINE, interrupts::KEYBOARD) {
-        Some(()) => screen.done(Step::Keyboard, "PS/2, United Kingdom layout"),
-        None => screen.failed(Step::Keyboard, "Its interrupt is not connected"),
+    let has_wheel = ps2::init_mouse();
+    if apic::connect(model, KEYBOARD_LINE, interrupts::KEYBOARD).is_none() {
+        screen.failed(Step::Input, "The keyboard interrupt is not connected");
+        return None;
     }
+    let mouse = has_wheel.filter(|_| apic::connect(model, MOUSE_LINE, interrupts::MOUSE).is_some());
+    let text = match mouse {
+        Some(true) => "UK keyboard, mouse with a wheel",
+        Some(false) => "UK keyboard, mouse",
+        None => "UK keyboard, no mouse",
+    };
+    screen.done(Step::Input, text);
+    mouse
 }
 
 fn find_devices(screen: &mut StartScreen) -> Vec<Device> {

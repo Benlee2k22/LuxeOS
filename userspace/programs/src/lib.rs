@@ -81,3 +81,13 @@ pub fn table(text: &str) {
         let _ = writeln!(out, "{quiet}{name:<widest$}{normal}  {value}");
     }
 }
+
+/// Ends a program whose window did not work.
+pub fn explain_window_error(error: Error) -> ! {
+    match error {
+        // The desktop has ended, and its windows with it.
+        Error::Closed => luxe_sdk::exit(0),
+        Error::NotFound => luxe_sdk::fail!("This program needs the desktop. Type desktop first"),
+        error => luxe_sdk::fail!("The window has a problem: {error}"),
+    }
+}

@@ -28,6 +28,8 @@ pub struct Contents {
     pub kernel: Vec<u8>,
     /// Names and contents.
     pub programs: Vec<(&'static str, Vec<u8>)>,
+    /// Other files of the system, with their folder.
+    pub others: Vec<(&'static str, Vec<u8>)>,
 }
 
 pub fn create(contents: &Contents) -> Result<SparseDisk> {
@@ -46,13 +48,16 @@ pub fn create(contents: &Contents) -> Result<SparseDisk> {
     gpt::write(&mut disk, DISK_ID, &entries).map_err(|e| format!("partition table: {e:?}"))?;
 
     let mut boot = format(&mut disk, &entries[0], "LUXE BOOT", 1)?;
-    for folder in ["EFI", "EFI/BOOT", "luxe", "luxe/programs"] {
+    for folder in ["EFI", "EFI/BOOT", "luxe", "luxe/fonts", "luxe/pictures", "luxe/programs"] {
         boot.create_folder(folder).map_err(|e| format!("{folder}: {e:?}"))?;
     }
     write(&mut boot, "EFI/BOOT/BOOTX64.EFI", &contents.bootloader)?;
     write(&mut boot, "luxe/kernel.elf", &contents.kernel)?;
     for (name, program) in &contents.programs {
         write(&mut boot, &format!("luxe/programs/{name}"), program)?;
+    }
+    for (name, file) in &contents.others {
+        write(&mut boot, &format!("luxe/{name}"), file)?;
     }
     boot.flush().map_err(|e| format!("boot partition: {e:?}"))?;
     format(&mut disk, &entries[1], "LUXE FILES", 8)?;
@@ -142,8 +147,12 @@ mod tests {
 
     #[test]
     fn files_move_to_a_new_disk() {
-        let contents =
-            Contents { bootloader: vec![1; 700], kernel: vec![2; 9000], programs: vec![] };
+        let contents = Contents {
+            bootloader: vec![1; 700],
+            kernel: vec![2; 9000],
+            programs: vec![],
+            others: vec![],
+        };
         let mut old = create(&contents).unwrap();
         let entry = data_partition(&mut old).unwrap().unwrap();
         let partition = Partition::new(&mut old, entry.start, entry.sectors).unwrap();

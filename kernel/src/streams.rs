@@ -8,6 +8,7 @@ use luxe_abi::Error;
 
 use crate::sched::{self, Thread};
 use crate::sync::SpinLock;
+use crate::timer;
 
 /// Threads that wait for the same thing.
 pub struct WaitList(SpinLock<Vec<Arc<Thread>>>);
@@ -22,32 +23,47 @@ impl WaitList {
         waiting.iter().for_each(|thread| sched::wake(thread));
     }
 
+    fn add(&self, thread: &Arc<Thread>) {
+        let mut waiting = self.0.lock();
+        if !waiting.iter().any(|other| other.id == thread.id) {
+            waiting.push(thread.clone());
+        }
+    }
+
     /// Sleeps until `ready` returns something. Fails if the program has to end.
     /// Whoever changes the condition must call `wake_all` afterwards.
-    pub fn wait_for<T>(&self, mut ready: impl FnMut() -> Option<T>) -> Result<T, Error> {
-        if let Some(result) = ready() {
-            return Ok(result);
-        }
-        let thread = sched::current();
-        let result = loop {
-            {
-                let mut waiting = self.0.lock();
-                if !waiting.iter().any(|other| other.id == thread.id) {
-                    waiting.push(thread.clone());
-                }
-            }
-            // Look again, in case it changed before we were on the list.
-            if let Some(result) = ready() {
-                break Ok(result);
-            }
-            if thread.process.as_ref().is_some_and(|process| process.is_stopping()) {
-                break Err(Error::Closed);
-            }
-            sched::wait(None);
-        };
-        self.0.lock().retain(|other| other.id != thread.id);
-        result
+    pub fn wait_for<T>(&self, ready: impl FnMut() -> Option<T>) -> Result<T, Error> {
+        wait_for_any(&[self], None, ready)?.ok_or(Error::NotReady)
     }
+}
+
+/// Like `WaitList::wait_for`, for conditions that depend on several lists.
+/// Returns `None` at the given time.
+pub fn wait_for_any<T>(
+    lists: &[&WaitList],
+    until: Option<u64>,
+    mut ready: impl FnMut() -> Option<T>,
+) -> Result<Option<T>, Error> {
+    if let Some(result) = ready() {
+        return Ok(Some(result));
+    }
+    let thread = sched::current();
+    let result = loop {
+        lists.iter().for_each(|list| list.add(&thread));
+        // Look again, in case it changed before we were on the lists.
+        if let Some(result) = ready() {
+            break Ok(Some(result));
+        }
+        if thread.process.as_ref().is_some_and(|process| process.is_stopping()) {
+            break Err(Error::Closed);
+        }
+        if until.is_some_and(|until| timer::now() >= until) {
+            break Ok(None);
+        }
+        sched::wait(until);
+    };
+    lists.iter().for_each(|list| list.0.lock().retain(|other| other.id != thread.id));
+    result
 }
 
 /// Bytes on their way from one program to another.

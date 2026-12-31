@@ -7,6 +7,7 @@
 mod ahci;
 mod nvme;
 mod virtio;
+pub mod vmmdev;
 
 use alloc::boxed::Box;
 use alloc::sync::Arc;
@@ -26,6 +27,19 @@ use crate::{kinfo, kwarn, timer};
 pub struct Disk {
     pub kind: &'static str,
     pub device: Box<dyn BlockDevice + Send>,
+}
+
+/// Starts the driver for the mouse of a virtual machine, if there is one that
+/// knows positions. Returns its name.
+pub fn find_mouse(devices: &[Device]) -> Option<&'static str> {
+    let device = devices.iter().find(|d| (d.vendor, d.id) == (0x80ee, 0xcafe))?;
+    match vmmdev::start(device) {
+        Ok(()) => Some("VirtualBox"),
+        Err(problem) => {
+            kwarn!("mouse of VirtualBox: {problem}");
+            None
+        }
+    }
 }
 
 /// Starts the driver of every storage device. Returns the disks.

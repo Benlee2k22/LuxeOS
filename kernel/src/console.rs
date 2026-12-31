@@ -9,19 +9,23 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use luxe_abi::{Date, Error};
+use core::sync::atomic::{AtomicBool, Ordering};
+
+use luxe_abi::{Date, Error, InputEvent};
 use luxe_graphics::{Rect, palette};
 use luxe_keyboard::{Decoder, Key};
+use luxe_mouse::Report;
 use luxe_terminal::{Cell, Style, Terminal};
 
 use crate::arch::{percpu, ps2};
 use crate::display::{DISPLAY, Display};
+use crate::drivers::vmmdev;
 use crate::mutex::Mutex;
 use crate::process;
 use crate::sched::{self, Priority, Thread};
 use crate::streams::WaitList;
 use crate::sync::SpinLock;
-use crate::{Size, files, line, memory, timer};
+use crate::{Size, files, line, memory, screen, timer};
 
 const SECOND: u64 = 1_000_000;
 /// Shortest time between two pictures.
@@ -51,6 +55,9 @@ static INPUT: WaitList = WaitList::new();
 /// The thread that runs `run`.
 static THREAD: SpinLock<Option<Arc<Thread>>> = SpinLock::new(None);
 
+/// The screen has to be drawn from scratch.
+static SHOW_AGAIN: AtomicBool = AtomicBool::new(false);
+
 /// Memory at the start of the kernel, to calculate how much is in use.
 #[derive(Clone, Copy)]
 pub struct MemoryAtStart {
@@ -72,8 +79,14 @@ pub fn notify() {
     }
 }
 
-/// Replaces the start screen.
-pub fn start(memory: MemoryAtStart) {
+/// Draws everything again after another program had the screen.
+pub fn show_again() {
+    SHOW_AGAIN.store(true, Ordering::Release);
+    notify();
+}
+
+/// Replaces the start screen. `has_wheel` is `None` without a mouse.
+pub fn start(memory: MemoryAtStart, has_wheel: Option<bool>) {
     let layout = DISPLAY.lock().as_mut().map(|display| {
         let bounds = display.surface.bounds();
         display.surface.fill(bounds, palette::MIDNIGHT_BLACK);
@@ -93,7 +106,7 @@ pub fn start(memory: MemoryAtStart) {
         #[cfg(feature = "input-test")]
         mirror: Mirror::default(),
     });
-    let thread = sched::spawn(Priority::High, move || run(layout, memory));
+    let thread = sched::spawn(Priority::High, move || run(layout, memory, has_wheel));
     *THREAD.lock() = Some(thread);
 }
 
@@ -234,8 +247,64 @@ impl Console {
     }
 }
 
-fn run(layout: Option<Layout>, memory: MemoryAtStart) {
+/// Turns reports of the mouse into events.
+struct Mouse {
+    decoder: luxe_mouse::Decoder,
+    buttons: u8,
+    position: Option<(u16, u16)>,
+}
+
+impl Mouse {
+    /// Takes all reports that have arrived.
+    fn update(&mut self) {
+        let mut any = false;
+        while let Some(byte) = ps2::next_mouse_byte() {
+            let Some(report) = self.decoder.push(byte) else { continue };
+            any = true;
+            // With a position, movements only say that there is a new one.
+            if self.position.is_none() && (report.x, report.y) != (0, 0) {
+                screen::send(InputEvent::Motion { x: report.x, y: report.y });
+            }
+            self.follow_position();
+            self.press(report);
+        }
+        if any {
+            self.follow_position();
+        }
+    }
+
+    fn follow_position(&mut self) {
+        let new = vmmdev::position();
+        if let Some((x, y)) = new.filter(|_| new != self.position) {
+            screen::send(InputEvent::Position { x, y });
+        }
+        self.position = new;
+    }
+
+    fn press(&mut self, report: Report) {
+        for button in 0..3 {
+            let pressed = report.buttons >> button & 1 != 0;
+            if pressed != (self.buttons >> button & 1 != 0) {
+                screen::send(InputEvent::Button { button, pressed });
+            }
+        }
+        self.buttons = report.buttons;
+        if report.wheel != 0
+            && !screen::send(InputEvent::Wheel { steps: report.wheel })
+            && let Some(console) = CONSOLE.lock().as_mut()
+        {
+            console.changed |= console.terminal.scroll(-3 * report.wheel as isize);
+        }
+    }
+}
+
+fn run(layout: Option<Layout>, memory: MemoryAtStart, has_wheel: Option<bool>) {
     let mut keyboard = Decoder::new();
+    let mut mouse = Mouse {
+        decoder: luxe_mouse::Decoder::new(has_wheel == Some(true)),
+        buttons: 0,
+        position: None,
+    };
     let mut picture = layout.map(Picture::new);
     let mut figures = Figures { memory, last: (timer::now(), sched::usage()), busy: 0 };
     let mut next_figures = 0;
@@ -243,12 +312,24 @@ fn run(layout: Option<Layout>, memory: MemoryAtStart) {
         let mut stop = false;
         let mut keys = false;
         while let Some(byte) = ps2::next_byte() {
-            let Some(key) = keyboard.push(byte).and_then(|event| event.key) else { continue };
+            let Some(event) = keyboard.push(byte) else { continue };
+            if screen::is_taken() {
+                let modifiers = keyboard.modifiers();
+                if modifiers.control && modifiers.alt && event.key == Some(Key::Backspace) {
+                    screen::take_back();
+                    continue;
+                }
+                let (code, pressed, key) = (event.code, event.pressed, event.key);
+                screen::send(InputEvent::Key { code, pressed, key, modifiers });
+                continue;
+            }
+            let Some(key) = event.key else { continue };
             if let Some(console) = CONSOLE.lock().as_mut() {
                 stop |= console.key(key);
                 keys = true;
             }
         }
+        mouse.update();
         if stop {
             process::stop_foreground();
         }
@@ -258,6 +339,9 @@ fn run(layout: Option<Layout>, memory: MemoryAtStart) {
 
         let start = timer::now();
         if let Some(picture) = &mut picture {
+            if !screen::is_taken() && SHOW_AGAIN.swap(false, Ordering::Acquire) {
+                picture.start_over();
+            }
             picture.update();
         }
         if start >= next_figures {
@@ -297,6 +381,8 @@ impl Figures {
                 "idle: {passed} us passed, {idle} us asleep, {} wake-ups",
                 usage.wake_ups - self.last.1.wake_ups
             );
+            #[cfg(feature = "input-test")]
+            crate::kinfo!("in use: {} KB of memory", self.memory.in_use() >> 10);
             self.last = (now, usage);
         }
         let date = Date::from_seconds(files::seconds_now());
@@ -374,7 +460,25 @@ impl Picture {
         Self { layout, rows, figures: String::new() }
     }
 
+    /// Forgets what is on the screen and draws the frame.
+    fn start_over(&mut self) {
+        self.rows.iter_mut().for_each(|row| *row = (Vec::new(), None));
+        self.figures.clear();
+        if let Some(display) = DISPLAY.lock().as_mut() {
+            let bounds = display.surface.bounds();
+            display.surface.fill(bounds, palette::MIDNIGHT_BLACK);
+            draw_frame(display, &self.layout);
+            display.present(bounds);
+        }
+        if let Some(console) = CONSOLE.lock().as_mut() {
+            console.changed = true;
+        }
+    }
+
     fn update(&mut self) {
+        if screen::is_taken() {
+            return;
+        }
         // Copy first and draw later, so that programs do not wait for us.
         let mut changed = Vec::new();
         {
@@ -398,7 +502,7 @@ impl Picture {
         for number in changed {
             // Interrupts are off while the display is locked, so one row at a
             // time is enough.
-            if let Some(display) = DISPLAY.lock().as_mut() {
+            if let Some(display) = DISPLAY.lock().as_mut().filter(|_| !screen::is_taken()) {
                 self.draw_row(display, number);
             }
         }
@@ -433,7 +537,7 @@ impl Picture {
     }
 
     fn show_figures(&mut self, text: String) {
-        if self.figures == text {
+        if self.figures == text || screen::is_taken() {
             return;
         }
         if let Some(display) = DISPLAY.lock().as_mut() {

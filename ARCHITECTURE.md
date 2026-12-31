@@ -28,6 +28,7 @@
 | `architecture/acpi/` | `luxe-acpi` | ACPI table reader, no unsafe code |
 | `memory/` | `luxe-memory` | Page allocator and heap |
 | `drivers/keyboard/` | `luxe-keyboard` | Scan codes to keys, no unsafe code |
+| `drivers/mouse/` | `luxe-mouse` | Mouse packets to movements, no unsafe code |
 | `drivers/pci/` | `luxe-pci` | PCI device search and settings, no unsafe code |
 | `filesystem/block/` | `luxe-block` | Disk interface, cache and partitions, no unsafe code |
 | `filesystem/fat32/` | `luxe-fat32` | FAT32, no unsafe code |
@@ -38,6 +39,10 @@
 | `userspace/shell/` | `luxe-shell` | Command lines, editing and completion, no unsafe code |
 | `terminal/` | `luxe-terminal` | Text screen with colours and scrolling, no unsafe code |
 | `graphics/` | `luxe-graphics` | Software drawing, no unsafe code |
+| `ui/` | `luxe-ui` | Interface elements, no unsafe code |
+| `desktop/protocol/` | `luxe-desktop-protocol` | Messages between the desktop and windows, no unsafe code |
+| `desktop/windows/` | `luxe-window-manager` | Places and order of windows, no unsafe code |
+| `desktop/client/` | `luxe-window` | Opens a window and runs a program in it, no unsafe code |
 | `scripts/xtask/` | `xtask` | Build, run and test tool for the host |
 
 Other folders from the project plan are added when they get real contents.
@@ -129,7 +134,7 @@ and `fsck.fat`.
 
 - **The console** (`kernel/src/console.rs`) keeps the text in memory and has one
   thread that takes keys and draws changed rows, 60 times per second at most. It
-  moves into a program of its own once programs can draw.
+  becomes a program with a window in Phase 8.
 - **Two modes.** Normally the console offers simple editing and hands programs
   whole lines. The shell asks for every key instead.
 - **The shell** is an ordinary program. If it ends, the kernel starts it again.
@@ -141,6 +146,23 @@ and `fsck.fat`.
 - **Turning off.** The kernel ends all programs, flushes the disk, locks it for
   good and then uses the ACPI ports. The "off" value comes from the firmware's
   tables, without an interpreter for the firmware's own programs.
+
+## Windows
+
+- **One program owns the screen.** The kernel gives it the screen's memory, the
+  mouse and the keyboard, and takes them back when it ends. The console waits
+  meanwhile. Ctrl+Alt+Backspace always works, because the kernel handles it.
+- **The desktop** is that program. It places the windows, draws their frames and
+  puts everything together. The kernel knows nothing about windows.
+- **Each window is a channel.** The program draws into shared memory and tells the
+  desktop which part has changed. The desktop copies that part, so a program that
+  hangs or crashes cannot hold up the others.
+- **Damage.** Everything that changes adds a rectangle to a list. Only these areas
+  are drawn, first in memory and then on the screen.
+- **Luxe UI.** A program describes its window as a tree of elements. Luxe UI
+  compares the result with the one before and draws the difference.
+- **Text and shapes** are outlines that become smooth masks in whole numbers,
+  without floating point. Programs read the fonts from `/system/fonts`.
 
 ## Main decisions
 
@@ -156,11 +178,12 @@ its final permissions and needs no early assembly.
 
 **Text is drawn from prepared bitmaps.** The kernel needs no font parser and no
 floating point. The logo is stored the same way. Together they
-take about 510 KB of the kernel image. This moves out of
-the kernel once user programs can draw.
+take about 510 KB of the kernel image. Programs
+draw text from font files instead. The bitmaps stay for the start screen, the
+terminal and fault reports, which must work without a disk.
 
 **Drawing goes to a back buffer.** Only changed rectangles are copied to the
-screen. The later compositor will work the same way.
+screen. The desktop works the same way.
 
 **The boot protocol has a version.** Raise `PROTOCOL_VERSION` when `BootInfo`
 changes. The kernel refuses to start with a different version.

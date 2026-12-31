@@ -103,10 +103,20 @@ fn target_folder() -> PathBuf {
 }
 
 /// The programs that go on the disk image, from `userspace/programs`.
-const PROGRAMS: [&str; 23] = [
-    "check", "copy", "count", "crash", "date", "delete", "devices", "echo", "find", "folder",
-    "list", "log", "move", "primes", "programs", "restart", "search", "shell", "show", "shutdown",
-    "stop", "system", "write",
+const PROGRAMS: [&str; 26] = [
+    "check", "copy", "count", "crash", "date", "delete", "desktop", "devices", "echo", "find",
+    "folder", "gallery", "list", "log", "move", "primes", "programs", "restart", "search", "shell",
+    "show", "shutdown", "sketch", "stop", "system", "write",
+];
+
+/// Files next to the programs, and where they come from in `assets`.
+const OTHER_FILES: [(&str, &str); 6] = [
+    ("fonts/Geist-Regular.ttf", "fonts/source/Geist-Regular.ttf"),
+    ("fonts/Geist-Medium.ttf", "fonts/source/Geist-Medium.ttf"),
+    ("fonts/GeistMono-Regular.ttf", "fonts/source/GeistMono-Regular.ttf"),
+    ("fonts/LICENSE.txt", "fonts/source/LICENSE.txt"),
+    ("pictures/logo.lxi", "logo/mark.lxi"),
+    ("pictures/logo-2x.lxi", "logo/mark-2x.lxi"),
 ];
 
 /// Builds everything and puts them on a disk image.
@@ -167,12 +177,18 @@ pub fn contents() -> Result<image::Contents> {
         .iter()
         .map(|&name| Ok((name, std::fs::read(folder.join(name))?)))
         .collect::<Result<Vec<_>>>()?;
+    let assets = root().join("assets");
+    let others = OTHER_FILES
+        .iter()
+        .map(|&(name, source)| Ok((name, std::fs::read(assets.join(source))?)))
+        .collect::<Result<Vec<_>>>()?;
     Ok(image::Contents {
         bootloader: std::fs::read(
             target_folder().join("x86_64-unknown-uefi/release/luxe-boot.efi"),
         )?,
         kernel: std::fs::read(folder.join("luxe-kernel"))?,
         programs,
+        others,
     })
 }
 
@@ -182,14 +198,18 @@ fn check() -> Result<()> {
         "luxe-acpi",
         "luxe-block",
         "luxe-boot-protocol",
+        "luxe-desktop-protocol",
         "luxe-fat32",
         "luxe-graphics",
         "luxe-keyboard",
         "luxe-memory",
+        "luxe-mouse",
         "luxe-pci",
         "luxe-scheduler",
         "luxe-shell",
         "luxe-terminal",
+        "luxe-ui",
+        "luxe-window-manager",
         "xtask",
     ];
     execute(cargo().arg("test").args(libraries.iter().flat_map(|name| ["--package", name])))?;

@@ -1,0 +1,19 @@
+[package]
+name = "luxe-window"
+description = "Windows for Luxe OS programs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+luxe-abi.workspace = true
+luxe-desktop-protocol.workspace = true
+luxe-graphics.workspace = true
+luxe-sdk.workspace = true
+luxe-ui.workspace = true
+
+[lints]
+workspace = true

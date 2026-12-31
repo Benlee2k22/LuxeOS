@@ -4,7 +4,7 @@
 
 | # | Problem | Plan |
 |---|---|---|
-| 1 | Only PS/2 keyboards work. Virtual machines and most laptops have one, but USB keyboards do not work. | Phase 11 |
+| 1 | Only PS/2 keyboards and mice work. Virtual machines and most laptops have them, but USB ones do not work. | Phase 11 |
 | 2 | Not tested on physical hardware, by design. | Phase 11 |
 | 3 | Not tested with QEMU on Windows. `run.cmd` and the Windows paths in `xtask` are written but have not been run. | Next session on Windows |
 | 4 | QEMU has only been tested with software emulation, not with KVM or WHPX. | When a machine with either is available |
@@ -12,7 +12,7 @@
 | 6 | Programs cannot use AVX instructions. The kernel only saves the older SSE registers. | Phase 13 |
 | 7 | Secure Boot must be off, because the bootloader is not signed. | Phase 12 |
 | 8 | No protection yet against processor flaws such as Meltdown and Spectre. Do not run programs you do not trust. | Phase 14, security review |
-| 9 | Text has no kerning. | Phase 6 |
+| 9 | Text has no kerning. | Phase 14 |
 | 10 | Blocks above one page can use 1 GB of kernel addresses at most. | Phase 14, if it ever matters |
 | 11 | All cores share one queue of threads and one lock. That is fine for some 16 cores, but not for very many. | Phase 14 |
 | 12 | Freeing kernel stacks and program memory interrupts all cores. With more virtual cores than real ones, this gets slow. | Phase 14 |
@@ -21,14 +21,22 @@
 | 15 | Each disk handles one request at a time. | Phase 14 |
 | 16 | FAT32 has no permissions, so every program can change every file outside `/system`. Files are limited to 4 GB. | Own filesystem or permissions, to be decided with Phase 10 |
 | 17 | Dates use the computer's clock as it is, without time zones. | Phase 8, settings |
-| 18 | Combined characters, emoji and scripts such as Arabic or Chinese are not shown. The terminal has Latin letters. | Phase 6, font rendering |
+| 18 | Combined characters, emoji and scripts such as Arabic or Chinese are not shown. The fonts have Latin letters. | Phase 8, with more fonts |
 | 19 | When a program in the background writes while a command of several rows is being typed, the first rows of that command stay on the screen. | Phase 8, terminal app |
 | 20 | `search`, `count` and `write` read their whole input into memory, so 64 MB is the limit. | When it matters |
+| 21 | The driver for VirtualBox's own mouse has never run, because QEMU has no such device. If the device is missing or refuses, the PS/2 mouse is used, and VirtualBox captures the mouse after a click. | The owner's next test |
+| 22 | Pictures are not in step with the screen's refresh, so fast movements can tear. UEFI screens offer no signal for it. | Phase 11, graphics drivers |
+| 23 | Everything is drawn by the processor. There is no graphics acceleration. | Phase 11 |
+| 24 | A desktop fits one screen, and its size cannot change while Luxe OS runs. | Phase 11 |
+| 25 | Text fields have no selection and no clipboard. | Phase 8 |
+| 26 | Any program can offer the service "desktop" while no desktop is running. | Phase 10, permissions |
 
 ## Fixed
 
 | Problem | Cause | Fix |
 |---|---|---|
+| A program could still draw after giving the screen back (found by review) | The memory of the screen stayed mapped until the program ended | It is taken away together with the right to use it, and a boot test tries it |
+| Dragging a window out of the screen ended the desktop | Shapes completely outside of a picture gave an impossible range | They count as empty, and a unit test repeats it |
 | Writing 300 KB took 34 ms in QEMU | The table of used space was written four times per 4 KB | The table is changed in memory and written once per sector: 3 to 7 ms |
 | About 1 in 5 starts failed with 8 or more cores (found by booting 100 times) | A core counted as running before it had joined the scheduler | It counts afterwards |
 | Rare reset while a core started | It waited for a lock before its own data was set up | It takes no lock until then |

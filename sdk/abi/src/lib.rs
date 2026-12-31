@@ -8,10 +8,14 @@
 
 mod date;
 mod files;
+mod input;
+mod screen;
 mod start;
 
 pub use date::Date;
 pub use files::{Info, Kind};
+pub use input::{InputEvent, Key, Modifiers};
+pub use screen::Screen;
 pub use start::Start;
 
 /// Ends the program with all its threads. Values: exit code.
@@ -106,6 +110,47 @@ pub const POWER: u64 = 29;
 /// Returns the seconds since the start of 1970, in local time.
 pub const DATE: u64 = 30;
 
+// Shared memory, messages and the screen.
+
+/// Creates memory that several programs can use. Values: bytes. Returns a
+/// handle, which can be sent in a message. `INFO` tells the size.
+pub const SHARE: u64 = 31;
+/// Makes shared memory visible to the program. Values: handle. Returns the
+/// address. `UNMAP` removes it again.
+pub const MAP_SHARED: u64 = 32;
+/// Offers a service. Values: address and length of its name. Returns a handle.
+pub const SERVE: u64 = 33;
+/// Connects to a service. Values: address and length of its name. Returns a
+/// handle for a channel.
+pub const CONNECT: u64 = 34;
+/// Accepts the next connection to a service. Values: handle. Returns a handle
+/// for a channel, or `Error::NotReady`. Does not wait.
+pub const ACCEPT: u64 = 35;
+/// Sends a message. Values: handle, address, length, and a handle of shared
+/// memory or `NO_HANDLE`. Fails with `Error::NotReady` if too many are waiting.
+pub const SEND: u64 = 36;
+/// Takes the next message. Values: handle, address and size of a buffer, and an
+/// address for the handle of shared memory that came with it, or 0. Returns the
+/// length, or `Error::NotReady`. Does not wait. The handle of the screen gives
+/// one `InputEvent` per message.
+pub const RECEIVE: u64 = 37;
+/// Waits until one of several channels, services or the screen has something.
+/// Values: address of the handles, how many, and the `TIME` at which to give up
+/// or `FOREVER`. Returns the index of the first that is ready, or
+/// `Error::NotReady`.
+pub const WAIT_ANY: u64 = 38;
+/// Takes over the screen, the mouse and the keyboard until the handle closes.
+/// Values: address for a `Screen`. Returns the handle. Ctrl+Alt+Backspace ends
+/// the program from outside.
+pub const TAKE_SCREEN: u64 = 39;
+
+pub const NO_HANDLE: u64 = u64::MAX;
+pub const FOREVER: u64 = u64::MAX;
+pub const LONGEST_MESSAGE: usize = 1024;
+pub const LONGEST_SERVICE: usize = 64;
+/// Most bytes in one block of shared memory.
+pub const LARGEST_SHARED: u64 = 256 * 1024 * 1024;
+
 /// Name and value per line, separated by a tab.
 pub const REPORT_SYSTEM: u64 = 0;
 /// Address and description of each device.
@@ -149,7 +194,7 @@ pub const LONGEST_PATH: usize = 1024;
 /// Names have at most 255 UTF-16 units, each up to three bytes.
 pub const LONGEST_ITEM: usize = Info::SIZE + 255 * 3;
 /// Most files and folders one program can have open.
-pub const OPEN_LIMIT: usize = 64;
+pub const OPEN_LIMIT: usize = 256;
 
 /// Most memory one program may use.
 pub const MEMORY_LIMIT: u64 = 64 * 1024 * 1024;
@@ -186,10 +231,12 @@ pub enum Error {
     Closed = -16,
     NotAProgram = -17,
     TooManyPrograms = -18,
+    /// Nothing has arrived yet, or the other side has too much to do.
+    NotReady = -19,
 }
 
 impl Error {
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 19] = [
         Self::UnknownCall,
         Self::BadAddress,
         Self::BadValue,
@@ -208,6 +255,7 @@ impl Error {
         Self::Closed,
         Self::NotAProgram,
         Self::TooManyPrograms,
+        Self::NotReady,
     ];
 
     pub fn from_result(result: i64) -> Result<u64, Error> {
@@ -240,6 +288,7 @@ impl core::fmt::Display for Error {
             Self::Closed => "nobody reads the output",
             Self::NotAProgram => "it is not a program",
             Self::TooManyPrograms => "too many programs are running",
+            Self::NotReady => "it is not ready",
         })
     }
 }

@@ -126,6 +126,16 @@ impl Device {
         (!is_port && address != 0).then_some(address)
     }
 
+    /// Returns the first I/O port of a block of ports.
+    pub fn port<C: ConfigSpace>(&self, config: &mut C, slot: u8) -> Option<u16> {
+        if slot > 5 {
+            return None;
+        }
+        let value = config.read(self.address, 0x10 + slot * 4);
+        let port = u16::try_from(value & !0b11).ok()?;
+        (value & 1 != 0 && port != 0).then_some(port)
+    }
+
     /// Lets the device answer on its registers and use memory by itself, and
     /// turns its old interrupt line off.
     pub fn enable<C: ConfigSpace>(&self, config: &mut C) {
@@ -333,6 +343,8 @@ mod tests {
         machine.write(at, 0x40, 0x0000_5001);
         machine.write(at, 0x50, 0x0080_4005);
         assert_eq!(device.memory(&mut machine, 0), None);
+        assert_eq!(device.port(&mut machine, 0), Some(0xe000));
+        assert_eq!(device.port(&mut machine, 1), None);
         assert_eq!(device.memory(&mut machine, 1), Some(0x1_febf_0000));
         // The list leads back to its start, which must not matter.
         assert_eq!(device.enable_msi_x(&mut machine), None);

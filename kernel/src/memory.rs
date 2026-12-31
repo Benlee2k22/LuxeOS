@@ -1,5 +1,6 @@
 //! Memory management: physical pages, the kernel's address space and the heap.
 
+use alloc::vec::Vec;
 use core::alloc::{GlobalAlloc, Layout};
 use core::ptr::{NonNull, null_mut};
 
@@ -158,6 +159,41 @@ unsafe fn unmap_block(start: u64, mapped: usize, reserved: usize) {
     release_area(start, reserved);
 }
 
+/// Memory that several programs can use at once.
+pub struct SharedMemory {
+    /// Physical addresses of its pages.
+    pages: Vec<u64>,
+}
+
+impl SharedMemory {
+    /// Returns zeroed memory, or `None` if there is not enough.
+    pub fn new(bytes: u64) -> Option<Self> {
+        let count = usize::try_from(bytes.div_ceil(PAGE_SIZE)).ok()?;
+        // Drop gives back what was allocated if something fails.
+        let mut memory = Self { pages: Vec::new() };
+        memory.pages.try_reserve_exact(count).ok()?;
+        for _ in 0..count {
+            memory.pages.push(allocate_table()?);
+        }
+        Some(memory)
+    }
+
+    pub fn size(&self) -> u64 {
+        self.pages.len() as u64 * PAGE_SIZE
+    }
+
+    pub fn pages(&self) -> &[u64] {
+        &self.pages
+    }
+}
+
+impl Drop for SharedMemory {
+    fn drop(&mut self) {
+        // Whoever maps the memory holds a reference, so nobody uses it now.
+        self.pages.iter().for_each(|&page| free_frame(page));
+    }
+}
+
 /// Reserves zeroed memory in one piece, as devices need it, and returns its
 /// physical address. It stays reserved for good.
 pub fn allocate_block(size: usize) -> Option<u64> {
@@ -296,7 +332,6 @@ pub unsafe fn init(regions: &[MemoryRegion]) -> Option<()> {
 /// Uses the heap in every way it supports and checks that all of it returns.
 pub fn self_test() -> bool {
     use alloc::boxed::Box;
-    use alloc::vec::Vec;
 
     let before = usage();
     let contents_ok = {

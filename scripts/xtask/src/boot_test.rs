@@ -83,6 +83,7 @@ pub fn run() -> Result<()> {
     check_input()?;
     check_persistence()?;
     check_power()?;
+    check_desktop()?;
 
     // Each kind of fatal error must end in a report with the right reason.
     for (feature, reason) in [
@@ -404,6 +405,121 @@ fn check_power() -> Result<()> {
     }
     check_filesystems(&image)?;
     println!("passed: shutdown and restart");
+    Ok(())
+}
+
+/// Moves the virtual mouse and knows where the pointer is.
+struct Hand {
+    x: i32,
+    y: i32,
+}
+
+impl Hand {
+    fn go(&mut self, qmp: &mut Qmp, x: i32, y: i32) -> Result<()> {
+        while (self.x, self.y) != (x, y) {
+            let step = |from: i32, to: i32| (to - from).clamp(-60, 60);
+            let (dx, dy) = (step(self.x, x), step(self.y, y));
+            qmp.console(&format!("mouse_move {dx} {dy}"))?;
+            (self.x, self.y) = (self.x + dx, self.y + dy);
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        Ok(())
+    }
+
+    fn drag(&mut self, qmp: &mut Qmp, from: (i32, i32), to: (i32, i32)) -> Result<()> {
+        self.go(qmp, from.0, from.1)?;
+        qmp.console("mouse_button 1")?;
+        std::thread::sleep(Duration::from_millis(60));
+        self.go(qmp, to.0, to.1)?;
+        qmp.console("mouse_button 0")?;
+        std::thread::sleep(Duration::from_millis(60));
+        Ok(())
+    }
+
+    fn click(&mut self, qmp: &mut Qmp, x: i32, y: i32) -> Result<()> {
+        self.drag(qmp, (x, y), (x, y))
+    }
+}
+
+/// Uses the desktop with the mouse and looks at the pixels.
+fn check_desktop() -> Result<()> {
+    const GRAPHITE: [u8; 3] = [0x18, 0x18, 0x1b];
+    /// Waits until all of these places have the right colours.
+    fn see(qmp: &mut Qmp, what: &str, places: &[(usize, usize, [u8; 3])]) -> Result<()> {
+        let path = output()?.join("desktop.ppm");
+        let started = Instant::now();
+        loop {
+            qmp.screenshot(&path, "ppm")?;
+            let picture = Picture::read(&std::fs::read(&path)?)?;
+            let pixels = picture.pixels.as_chunks::<3>().0;
+            let is_right =
+                |&(x, y, color): &(usize, usize, _)| pixels[y * picture.width + x] == color;
+            if places.iter().all(is_right) {
+                std::fs::remove_file(&path)?;
+                return Ok(());
+            }
+            if started.elapsed() > Duration::from_secs(20) {
+                qmp.screenshot(&output()?.join("desktop-wrong.png"), "png")?;
+                return Err(format!("desktop: {what} looks wrong, see desktop-wrong.png").into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    let disk = build_image(&["input-test"])?;
+    let actions: Actions = |qmp, log| {
+        let mut hand = Hand { x: 640, y: 520 };
+        type_text(qmp, "desktop\n")?;
+        wait_for_text(log, "screen: The desktop is open")?;
+        see(qmp, "the first window", &[(640, 170, GRAPHITE), (100, 100, MIDNIGHT_BLACK)])?;
+        hand.drag(qmp, (500, 175), (400, 115))?;
+        see(qmp, "the moved window", &[(600, 110, GRAPHITE), (880, 600, MIDNIGHT_BLACK)])?;
+        // The button "More" turns "Reset" on.
+        for _ in 0..3 {
+            hand.click(qmp, 419, 216)?;
+        }
+        see(qmp, "the button", &[(467, 216, ELECTRIC_PURPLE)])?;
+        qmp.screenshot(&output()?.join("desktop.png"), "png")?;
+        hand.drag(qmp, (400, 115), (0, 400))?;
+        see(qmp, "the window on the left", &[(20, 790, GRAPHITE), (900, 700, MIDNIGHT_BLACK)])?;
+        // The button to close it, and the last item in the menu.
+        hand.click(qmp, 619, 18)?;
+        wait_for_text(log, "(gallery): Some(Finished(0))")?;
+        hand.click(qmp, 1000, 300)?;
+        hand.click(qmp, 1050, 395)?;
+        wait_for_text(log, "screen: Desktop 1280 × 800: ")?;
+        type_text(qmp, "echo back again\n")?;
+        wait_for_text(log, "screen: back again")?;
+        // A program that gave the screen back must not reach it any more.
+        type_text(qmp, "crash 13\n")?;
+        wait_for_text(log, "(crash): Some(Fault(\"wrote to 0x10000")?;
+        // The way out when a desktop does not react.
+        type_text(qmp, "desktop\n")?;
+        see(qmp, "the second desktop", &[(640, 170, GRAPHITE), (100, 100, MIDNIGHT_BLACK)])?;
+        // The menu works without a mouse as well.
+        qmp.console("sendkey f10 20")?;
+        std::thread::sleep(Duration::from_millis(100));
+        for key in ["down", "down", "ret"] {
+            qmp.console(&format!("sendkey {key} 20"))?;
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        see(qmp, "Sketch", &[(640, 185, GRAPHITE), (640, 500, MIDNIGHT_BLACK)])?;
+        qmp.console("sendkey ctrl-alt-backspace 20")?;
+        wait_for_text(log, "(desktop): Some(Stopped)")?;
+        wait_for_text(log, "(sketch): Some(Finished(0))")?;
+        type_text(qmp, "echo still here\n")?;
+        wait_for_text(log, "screen: still here")?;
+        std::thread::sleep(Duration::from_secs(1));
+        Ok(())
+    };
+    let report = boot("desktop-end", &Machine::default(), &disk, READY, actions)?;
+    if report.log.matches("(gallery): Some(Finished(0))").count() != 2 {
+        return Err("desktop: programs do not end with it".into());
+    }
+    println!("passed: desktop");
+    for line in report.log.lines().filter(|line| line.contains("screen: Desktop ")) {
+        println!("        {}", line.trim_start_matches("[info] screen: "));
+    }
     Ok(())
 }
 

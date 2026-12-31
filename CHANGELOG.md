@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.6 (31 December 2026)
+
+- Mouse support, also for the wheel in the terminal
+- The `desktop` command opens windows that can be moved, resized, hidden, closed
+  and placed on half of the screen or all of it
+- Compositor that draws only what has changed
+- Own font reader and shape drawing, sharp at every size
+- Luxe UI, the first interface elements: buttons, switches, sliders, text fields,
+  choices and progress bars, all usable with the keyboard
+- Programs with windows: Controls and Sketch
+- 9 more system calls, for shared memory, messages between programs and the screen
+- Ctrl+Alt+Backspace ends a program that keeps the screen
+
 ## 0.0.5 (30 December 2026)
 
 - Terminal and shell replace the list of programs

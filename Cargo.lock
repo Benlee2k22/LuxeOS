@@ -124,19 +124,19 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "luxe-abi"
-version = "0.0.5"
+version = "0.0.6"
 
 [[package]]
 name = "luxe-acpi"
-version = "0.0.5"
+version = "0.0.6"
 
 [[package]]
 name = "luxe-block"
-version = "0.0.5"
+version = "0.0.6"
 
 [[package]]
 name = "luxe-boot"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "luxe-boot-protocol",
  "uefi",
@@ -144,22 +144,30 @@ dependencies = [
 
 [[package]]
 name = "luxe-boot-protocol"
-version = "0.0.5"
+version = "0.0.6"
+
+[[package]]
+name = "luxe-desktop-protocol"
+version = "0.0.6"
+dependencies = [
+ "luxe-abi",
+ "luxe-graphics",
+]
 
 [[package]]
 name = "luxe-fat32"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "luxe-block",
 ]
 
 [[package]]
 name = "luxe-graphics"
-version = "0.0.5"
+version = "0.0.6"
 
 [[package]]
 name = "luxe-kernel"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "luxe-abi",
  "luxe-acpi",
@@ -169,6 +177,7 @@ dependencies = [
  "luxe-graphics",
  "luxe-keyboard",
  "luxe-memory",
+ "luxe-mouse",
  "luxe-pci",
  "luxe-scheduler",
  "luxe-terminal",
@@ -176,42 +185,80 @@ dependencies = [
 
 [[package]]
 name = "luxe-keyboard"
-version = "0.0.5"
+version = "0.0.6"
+dependencies = [
+ "luxe-abi",
+]
 
 [[package]]
 name = "luxe-memory"
-version = "0.0.5"
+version = "0.0.6"
+
+[[package]]
+name = "luxe-mouse"
+version = "0.0.6"
 
 [[package]]
 name = "luxe-pci"
-version = "0.0.5"
+version = "0.0.6"
 
 [[package]]
 name = "luxe-programs"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
+ "luxe-desktop-protocol",
+ "luxe-graphics",
  "luxe-sdk",
  "luxe-shell",
+ "luxe-ui",
+ "luxe-window",
+ "luxe-window-manager",
 ]
 
 [[package]]
 name = "luxe-scheduler"
-version = "0.0.5"
+version = "0.0.6"
 
 [[package]]
 name = "luxe-sdk"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "luxe-abi",
 ]
 
 [[package]]
 name = "luxe-shell"
-version = "0.0.5"
+version = "0.0.6"
 
 [[package]]
 name = "luxe-terminal"
-version = "0.0.5"
+version = "0.0.6"
+
+[[package]]
+name = "luxe-ui"
+version = "0.0.6"
+dependencies = [
+ "luxe-abi",
+ "luxe-graphics",
+]
+
+[[package]]
+name = "luxe-window"
+version = "0.0.6"
+dependencies = [
+ "luxe-abi",
+ "luxe-desktop-protocol",
+ "luxe-graphics",
+ "luxe-sdk",
+ "luxe-ui",
+]
+
+[[package]]
+name = "luxe-window-manager"
+version = "0.0.6"
+dependencies = [
+ "luxe-graphics",
+]
 
 [[package]]
 name = "miniz_oxide"
@@ -379,7 +426,7 @@ checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
 
 [[package]]
 name = "xtask"
-version = "0.0.5"
+version = "0.0.6"
 dependencies = [
  "fontdue",
  "luxe-block",

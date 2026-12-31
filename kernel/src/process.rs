@@ -12,8 +12,11 @@ use luxe_boot_protocol::{DIRECT_MAP_BASE, PAGE_SIZE};
 
 use crate::arch::paging::{self, Kind};
 use crate::arch::{interrupts, tlb};
+use crate::channels::{Channel, Listener};
 use crate::files::File;
+use crate::memory::SharedMemory;
 use crate::sched::{self, Priority, Thread, Work};
+use crate::screen::{ScreenMemory, ScreenOwner};
 use crate::streams::{PipeReader, PipeWriter, WaitList};
 use crate::sync::SpinLock;
 use crate::{kinfo, memory, power, timer};
@@ -37,7 +40,7 @@ pub enum Ending {
 }
 
 /// A range of addresses the program may use.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Region {
     start: u64,
     end: u64,
@@ -45,6 +48,18 @@ struct Region {
     execute: bool,
     /// Came from `MAP`, so `UNMAP` may remove it.
     removable: bool,
+    backing: Backing,
+}
+
+/// Where the pages of a region come from.
+#[derive(Clone)]
+enum Backing {
+    /// From the free memory, when they are first used.
+    Own,
+    /// All of them are there from the start. The reference keeps them.
+    Shared(#[expect(dead_code)] Arc<SharedMemory>),
+    /// Screen memory, which the kernel does not touch for programs.
+    Screen,
 }
 
 /// The memory of one program.
@@ -78,7 +93,8 @@ impl AddressSpace {
 
     /// Bytes the program has reserved, whether used or not.
     fn reserved(&self) -> u64 {
-        self.regions.iter().map(|r| r.end - r.start).sum()
+        let own = |r: &&Region| matches!(r.backing, Backing::Own);
+        self.regions.iter().filter(own).map(|r| r.end - r.start).sum()
     }
 
     /// Returns the physical page behind an address and allocates it if this is
@@ -88,13 +104,15 @@ impl AddressSpace {
             .regions
             .iter()
             .find(|r| (r.start..r.end).contains(&address))
-            .copied()
             .filter(|r| r.write || !write)
             .ok_or(Error::BadAddress)?;
         let page = address & !(PAGE_SIZE - 1);
         // SAFETY: `&mut self` means that nothing else changes these tables.
         if let Some(frame) = unsafe { paging::translate(self.root, page) } {
             return Ok(frame);
+        }
+        if !matches!(region.backing, Backing::Own) {
+            return Err(Error::BadAddress);
         }
         if self.pages * PAGE_SIZE >= MEMORY_LIMIT {
             return Err(Error::OutOfMemory);
@@ -124,6 +142,11 @@ impl AddressSpace {
         while at < end {
             let offset = at % PAGE_SIZE;
             let size = (PAGE_SIZE - offset).min(end - at);
+            let is_screen =
+                |r: &Region| matches!(r.backing, Backing::Screen) && (r.start..r.end).contains(&at);
+            if self.regions.iter().any(is_screen) {
+                return Err(Error::BadAddress);
+            }
             let frame = self.page(at, write)?;
             action((DIRECT_MAP_BASE + frame + offset) as *mut u8, size as usize);
             at += size;
@@ -174,6 +197,11 @@ impl AddressSpace {
             return Err(Error::OutOfMemory);
         }
         let size = bytes.next_multiple_of(PAGE_SIZE);
+        self.add_block(size, Backing::Own)
+    }
+
+    /// Finds free addresses for a new region.
+    fn add_block(&mut self, size: u64, backing: Backing) -> Result<u64, Error> {
         // Leave an empty page between blocks, so that overruns are caught.
         let start = self
             .regions
@@ -188,8 +216,40 @@ impl AddressSpace {
             write: true,
             execute: false,
             removable: true,
+            backing,
         })?;
         Ok(start)
+    }
+
+    /// Maps pages that exist already.
+    fn map_existing(
+        &mut self,
+        backing: Backing,
+        kind: Kind,
+        size: u64,
+        page: impl Fn(u64) -> u64,
+    ) -> Result<u64, Error> {
+        let start = self.add_block(size, backing)?;
+        for offset in (0..size).step_by(PAGE_SIZE as usize) {
+            let (virt, phys) = (start + offset, page(offset / PAGE_SIZE));
+            // SAFETY: the addresses are new, and the caller chose the pages for
+            // this program.
+            let mapped =
+                unsafe { paging::map(self.root, virt, phys, kind, memory::allocate_table) };
+            if mapped.is_none() {
+                self.unmap(start)?;
+                return Err(Error::OutOfMemory);
+            }
+        }
+        Ok(start)
+    }
+
+    fn map_shared(&mut self, shared: Arc<SharedMemory>) -> Result<u64, Error> {
+        let kind = Kind::Program { write: true, execute: false };
+        let pages = shared.clone();
+        self.map_existing(Backing::Shared(shared), kind, pages.size(), |index| {
+            pages.pages()[index as usize]
+        })
     }
 
     fn unmap(&mut self, address: u64) -> Result<(), Error> {
@@ -206,8 +266,10 @@ impl AddressSpace {
             pages().for_each(|page| paging::unmap(self.root, page));
             tlb::flush_everywhere();
             for frame in pages().filter_map(|page| paging::take_unmapped(self.root, page)) {
-                memory::free_frame(frame);
-                self.pages -= 1;
+                if matches!(region.backing, Backing::Own) {
+                    memory::free_frame(frame);
+                    self.pages -= 1;
+                }
             }
         }
         Ok(())
@@ -216,9 +278,15 @@ impl AddressSpace {
 
 impl Drop for AddressSpace {
     fn drop(&mut self) {
+        for region in self.regions.iter().filter(|r| !matches!(r.backing, Backing::Own)) {
+            for page in (region.start..region.end).step_by(PAGE_SIZE as usize) {
+                // SAFETY: as below, so no flush is needed.
+                unsafe { paging::take_unmapped(self.root, page) };
+            }
+        }
         // SAFETY: the last thread is gone, and every processor leaves the tables
-        // of a program before its thread is freed. All pages were allocated by
-        // `page` for this program alone.
+        // of a program before its thread is freed. All pages that are left were
+        // allocated by `page` for this program alone.
         unsafe { paging::free_program_half(self.root, &mut memory::free_frame) };
         memory::free_frame(self.root);
     }
@@ -235,6 +303,10 @@ pub enum Item {
     /// Keeps what a program writes, for the kernel's own checks.
     Text(SpinLock<String>),
     Process(Arc<Process>),
+    Shared(Arc<SharedMemory>),
+    Listener(Listener),
+    Channel(Channel),
+    Screen(ScreenOwner),
 }
 
 pub struct Handle {
@@ -362,6 +434,7 @@ impl Process {
                     write: segment.writable,
                     execute: segment.executable,
                     removable: false,
+                    backing: Backing::Own,
                 })
                 .map_err(|_| StartError::Damaged)?;
             space.load(segment.address, segment.data).map_err(|_| StartError::OutOfMemory)?;
@@ -372,6 +445,7 @@ impl Process {
             write: true,
             execute: false,
             removable: false,
+            backing: Backing::Own,
         };
         space.add(stack).map_err(|_| StartError::Damaged)?;
 
@@ -530,6 +604,26 @@ impl Process {
 
     pub fn unmap(&self, address: u64) -> Result<(), Error> {
         self.space.lock().unmap(address)
+    }
+
+    pub fn map_shared(&self, shared: Arc<SharedMemory>) -> Result<u64, Error> {
+        self.space.lock().map_shared(shared)
+    }
+
+    pub fn map_screen(&self, screen: &ScreenMemory) -> Result<u64, Error> {
+        let size = screen.bytes.next_multiple_of(PAGE_SIZE);
+        self.space.lock().map_existing(Backing::Screen, Kind::Screen, size, |index| {
+            screen.physical + index * PAGE_SIZE
+        })
+    }
+
+    /// Takes the screen memory away again.
+    pub fn unmap_screen(&self) {
+        let mut space = self.space.lock();
+        let is_screen = |region: &&Region| matches!(region.backing, Backing::Screen);
+        if let Some(start) = space.regions.iter().find(is_screen).map(|region| region.start) {
+            let _ = space.unmap(start);
+        }
     }
 }
 

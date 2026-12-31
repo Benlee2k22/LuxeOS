@@ -108,6 +108,11 @@ pub unsafe fn init(info: &FramebufferInfo) -> Option<(u32, u32)> {
 }
 
 impl Display {
+    /// Pixels per row in screen memory, and their format.
+    pub fn arrangement(&self) -> (usize, PixelFormat) {
+        (self.stride, self.format)
+    }
+
     /// Copies one rectangle of the back buffer to the screen.
     pub fn present(&mut self, area: Rect) {
         let area = area.intersect(self.surface.bounds());
