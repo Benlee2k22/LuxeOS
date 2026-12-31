@@ -16,6 +16,7 @@ use crate::channels::{Channel, Listener};
 use crate::files::File;
 use crate::memory::SharedMemory;
 use crate::network::NetworkOwner;
+use crate::rights::Owner;
 use crate::sched::{self, Priority, Thread, Work};
 use crate::screen::{ScreenMemory, ScreenOwner};
 use crate::streams::{PipeReader, PipeWriter, WaitList};
@@ -333,6 +334,7 @@ struct Handles {
 pub struct Launch<'a> {
     pub name: &'a str,
     pub file: &'a [u8],
+    pub owner: Owner,
     pub arguments: &'a str,
     /// Input, output and errors.
     pub streams: [Arc<Handle>; 3],
@@ -343,6 +345,7 @@ pub struct Launch<'a> {
 
 pub struct Process {
     pub id: u64,
+    pub owner: Owner,
     pub name: String,
     /// The text that followed the name.
     pub arguments: String,
@@ -416,7 +419,7 @@ pub fn stop_all_except(id: u64) {
 impl Process {
     /// Loads a program and starts it.
     pub fn start(launch: Launch) -> Result<Arc<Self>, StartError> {
-        let Launch { name, file, arguments, streams, folder, foreground } = launch;
+        let Launch { name, file, owner, arguments, streams, folder, foreground } = launch;
         if power::is_stopping() {
             return Err(StartError::TooMany);
         }
@@ -455,6 +458,7 @@ impl Process {
 
         let process = Arc::new(Self {
             id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            owner,
             name: name.into(),
             arguments: arguments.into(),
             root: space.root,

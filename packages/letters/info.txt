@@ -1,0 +1,10 @@
+name: letters
+version: 1.0.0
+kind: program
+title: Letters
+summary: Guess the word, one letter at a time
+about: Eight wrong letters are allowed. Type them or click on them. Enter starts the next word.
+app: letters
+needs: luxe-os 0.0.10
+needs: english-words 1.0.0
+news: The first version

@@ -32,6 +32,8 @@ pub struct Start {
     files: Option<Vec<String>>,
     query: String,
     shows_all: bool,
+    /// The first program in the list of all.
+    first: usize,
     hits: Vec<(Hit, Rect)>,
     pub hovered: Option<usize>,
     name: String,
@@ -41,6 +43,11 @@ pub struct Start {
 const MOST_FILES: usize = 3000;
 /// Programs on the first page.
 const PINNED: usize = 8;
+
+/// Nobody looks for the files of programs.
+fn is_hidden(folder: &str) -> bool {
+    ["/system", "/programs", "/settings/programs"].iter().any(|place| folder.starts_with(place))
+}
 
 fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
@@ -62,6 +69,7 @@ impl Start {
             files: None,
             query: String::new(),
             shows_all: false,
+            first: 0,
             hits: Vec::new(),
             hovered: None,
             name,
@@ -119,11 +127,9 @@ impl Start {
         } else {
             if self.shows_all {
                 let height = u.px(56);
-                for index in 0..self.apps.len() {
+                for index in 0..self.visible().min(self.apps.len()) {
                     let y = grid + index as i32 * height;
-                    if y + height <= footer.y - u.px(16) {
-                        hits.push((Hit::App(index), line(y, height)));
-                    }
+                    hits.push((Hit::App(self.first + index), line(y, height)));
                 }
             } else {
                 let width = inside.width / 4;
@@ -161,6 +167,21 @@ impl Start {
         self.hovered = None;
     }
 
+    /// How many programs there is room for in the list of all.
+    fn visible(&self) -> usize {
+        let room = self.footer().y - self.units.px(16) - self.sections().1;
+        (room / self.units.px(56)).max(1) as usize
+    }
+
+    /// Moves the list of all programs.
+    pub fn scroll(&mut self, by: i32) {
+        if self.shows_all && !self.is_searching() {
+            let last = self.apps.len().saturating_sub(self.visible());
+            self.first = self.first.saturating_add_signed(by as isize).min(last);
+            self.arrange();
+        }
+    }
+
     fn results(&mut self) -> Vec<Hit> {
         let wanted = self.query.to_lowercase();
         let fits = |name: &str| name.to_lowercase().contains(&wanted);
@@ -172,7 +193,7 @@ impl Start {
             let mut files = Vec::new();
             // The walk stops early if there are very many.
             let _ = luxe_programs::walk("/", &mut |folder, name, info| {
-                if !info.is_folder() && !folder.starts_with("/system") {
+                if !info.is_folder() && !is_hidden(folder) {
                     files.push(luxe_programs::child(folder, name));
                 }
                 let is_full = files.len() >= MOST_FILES;
@@ -204,6 +225,7 @@ impl Start {
 
     pub fn show_all(&mut self) {
         self.shows_all = !self.shows_all;
+        self.first = 0;
         self.arrange();
     }
 
@@ -229,6 +251,22 @@ impl Start {
             None if by > 0 => 1.min(count - 1),
             None => count - 1,
         };
+        // The list of all programs moves along at its ends.
+        let app = |index: usize| match self.hits.get(index) {
+            Some((Hit::App(app), _)) => Some(*app),
+            _ => None,
+        };
+        let old = self.hovered.and_then(app);
+        let next = old.and_then(|old| old.checked_add_signed(by));
+        if self.shows_all
+            && !self.is_searching()
+            && app(new).is_none()
+            && let Some(next) = next.filter(|&next| next < self.apps.len())
+        {
+            self.scroll(by as i32);
+            self.hovered = self.hits.iter().position(|(hit, _)| *hit == Hit::App(next));
+            return;
+        }
         self.hovered = Some(new);
     }
 
@@ -291,6 +329,15 @@ impl Start {
             let place = Rect { width: inside.width, ..title(heading) };
             let font = (Weight::Regular, u.text(16));
             design::label(surface, fonts, place, font, quiet, "Nothing fits");
+        }
+
+        if self.shows_all && !self.is_searching() {
+            let (visible, top) = (self.visible() as i32, self.sections().1);
+            let bar = Rect::new(inside.right() + u.px(14), top, u.px(5), visible * u.px(56));
+            let handle = design::scrollbar(bar, visible, self.apps.len() as i32, self.first as i32);
+            if let Some(handle) = handle {
+                surface.glow(handle, handle.width / 2, white, 90);
+            }
         }
 
         for (index, (hit, place)) in self.hits.iter().enumerate() {

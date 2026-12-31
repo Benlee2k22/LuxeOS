@@ -7,11 +7,14 @@ use alloc::vec::Vec;
 
 use luxe_desktop_protocol::{Content, Event, PointerAction, Request};
 use luxe_graphics::{Backdrop, Damage, Rect, Surface, palette};
+use luxe_programs::packages::{self, Updates};
 use luxe_programs::settings::{self, App, Quality, Settings, Shortcut};
 use luxe_sdk::abi::{InputEvent, Key, Modifiers};
+use luxe_sdk::files::Handle;
 use luxe_sdk::messages::{Listener, OwnScreen, Source, wait_any};
 use luxe_sdk::programs::{Ending, Program};
 use luxe_sdk::streams::{ERRORS, pipe};
+use luxe_sdk::system::{Copies, Other};
 use luxe_sdk::{Error, files, system, time};
 use luxe_ui::design::{self, BLUR, time as length};
 use luxe_ui::{Fonts, Weight};
@@ -37,6 +40,13 @@ const MOST_REQUESTS: usize = 64;
 const DOUBLE_CLICK: u64 = 400_000;
 /// How long programs may take to close, with somebody answering their questions.
 const CLOSING: u64 = 60_000_000;
+
+/// A new version of Luxe OS works if the desktop has been open for this long.
+const PROOF: u64 = 10_000_000;
+/// From the start of the desktop to the first look for updates, and from one to
+/// the next.
+const FIRST_LOOK: u64 = 90_000_000;
+const NEXT_LOOK: u64 = 24 * 3600 * 1_000_000;
 
 /// What was on the screen for one window. A difference means that it has to be
 /// drawn again.
@@ -95,6 +105,11 @@ pub struct Desktop {
     network: Option<luxe_web::Status>,
     /// When to look for the network service again.
     next_try: u64,
+    /// When it is certain that this version of Luxe OS works.
+    keep_at: Option<u64>,
+    /// When to look for updates, and the look that is going on.
+    update_at: u64,
+    updating: Option<(Program, Handle)>,
     is_locked: bool,
     /// Icons on the desktop.
     selected: Option<usize>,
@@ -169,6 +184,9 @@ impl Desktop {
             watcher: None,
             network: None,
             next_try: 0,
+            keep_at: Some(time() + PROOF),
+            update_at: time() + FIRST_LOOK,
+            updating: None,
             is_locked: false,
             selected: None,
             hovered_icon: None,
@@ -226,6 +244,8 @@ impl Desktop {
             self.check_programs();
             self.check_leaving();
             self.check_network();
+            self.check_version();
+            self.check_updates();
             self.check_time();
             self.follow_changes();
 
@@ -242,7 +262,8 @@ impl Desktop {
             if more {
                 continue;
             }
-            let mut until = self.next_minute;
+            let mut until = self.next_minute.min(self.update_at);
+            until = until.min(self.keep_at.unwrap_or(u64::MAX));
             if self.watcher.is_none() {
                 until = until.min(self.next_try);
             }
@@ -254,6 +275,7 @@ impl Desktop {
             let mut sources: Vec<&dyn Source> = vec![&self.screen, &self.listener];
             sources.extend(self.clients.iter().map(|client| &client.channel as &dyn Source));
             sources.extend(self.programs.iter().map(|(_, program)| program as &dyn Source));
+            sources.extend(self.updating.as_ref().map(|(program, _)| program as &dyn Source));
             sources.extend(self.watcher.as_ref().map(|watcher| watcher as &dyn Source));
             wait_any(&sources, Some(until))?;
         }
@@ -263,7 +285,8 @@ impl Desktop {
     fn launch(&mut self, name: &str, arguments: &str) {
         // Programs with windows have no input. Their errors go to the terminal.
         let Ok((input, _)) = pipe() else { return };
-        let path = format!("/system/programs/{name}");
+        let app = self.apps.iter().find(|app| app.program == name);
+        let path = app.map_or_else(|| format!("/system/programs/{name}"), |app| app.path.clone());
         match Program::start(&path, arguments, [input.stream(), ERRORS, ERRORS], true) {
             Ok(program) => self.programs.push((self.app_name(name), program)),
             Err(e) => self.notify(format!("Cannot start {}", self.app_name(name)), e.to_string()),
@@ -367,6 +390,72 @@ impl Desktop {
             self.toggle_status();
             self.toggle_status();
         }
+    }
+
+    /// Keeps a new version of Luxe OS once it is certain that it works, and tells
+    /// if one did not.
+    fn check_version(&mut self) {
+        if self.keep_at.is_none_or(|at| time() < at) {
+            return;
+        }
+        self.keep_at = None;
+        let version = packages::system_version();
+        match system::copies(Copies::Keep) {
+            Ok((_, true)) => {
+                self.notify(
+                    format!("This is Luxe OS {version}"),
+                    "The Luxe Store can go back".into(),
+                );
+            }
+            Ok((Other::Failed, _)) => {
+                let text = format!("Luxe OS {version} runs as before");
+                self.notify("The new version did not start".into(), text);
+            }
+            _ => {}
+        }
+    }
+
+    /// Lets the package manager look for updates, if somebody wants that, and
+    /// tells what it has found.
+    fn check_updates(&mut self) {
+        if self.updating.as_ref().is_some_and(|(program, _)| program.is_over())
+            && let Some((_, output)) = self.updating.take()
+        {
+            let text = output.stream().read_to_end().unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            if let Some(news) = text.lines().find_map(|line| line.strip_prefix("done\t"))
+                && !news.is_empty()
+            {
+                self.notify("Updates".into(), news.into());
+                self.reload_apps();
+            }
+        }
+        if time() < self.update_at {
+            return;
+        }
+        self.update_at = time() + NEXT_LOOK;
+        if Updates::load() == Updates::Nothing || self.updating.is_some() {
+            return;
+        }
+        let (Ok((input, _)), Ok((reader, writer))) = (pipe(), pipe()) else { return };
+        let streams = [input.stream(), writer.stream(), ERRORS];
+        let path = "/system/programs/luxe";
+        self.updating = Program::start(path, "--store automatic", streams, true)
+            .ok()
+            .map(|program| (program, reader));
+    }
+
+    /// Finds out which programs there are now.
+    fn reload_apps(&mut self) {
+        let apps = settings::installed_apps();
+        if apps == self.apps {
+            return;
+        }
+        self.apps = apps;
+        self.states.clear();
+        self.shown_apps.clear();
+        self.follow_states();
+        self.damage.add(self.area());
     }
 
     /// Notices programs that have ended, and why.
@@ -475,6 +564,7 @@ impl Desktop {
     }
 
     fn reload(&mut self) {
+        self.reload_apps();
         self.settings = Settings::load();
         if self.wallpaper.is_outdated(self.settings.own_wallpaper) {
             self.wallpaper = Wallpaper::load(self.area(), self.settings.own_wallpaper);
@@ -641,6 +731,7 @@ impl Desktop {
             if self.status.is_some() {
                 self.toggle_status();
             }
+            self.reload_apps();
             let name = self.settings.name.clone();
             let (bar, screen) = (self.taskbar.area, self.area());
             let start = Start::new(bar, screen, self.units, self.apps.clone(), name);
@@ -923,7 +1014,12 @@ impl Desktop {
             InputEvent::Button { button, pressed: true } => self.handle_press(button),
             InputEvent::Button { button, pressed: false } => self.handle_release(button),
             InputEvent::Wheel { steps } => {
-                if let Some(id) = self.over {
+                if let Some(start) = &mut self.start
+                    && start.area.contains(self.position.0, self.position.1)
+                {
+                    start.scroll(steps);
+                    self.damage.add(start.area);
+                } else if let Some(id) = self.over {
                     self.send_pointer(id, PointerAction::Wheel(steps));
                 }
             }

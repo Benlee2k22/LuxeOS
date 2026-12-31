@@ -127,6 +127,9 @@ logo comes from the owner's artwork. Do not redraw it.
 Only show what works. No icons for programs that do not exist. The taskbar shows
 the real state of the network, and that there is no driver for sound yet.
 
+Packages bring their own `icon.png`, made the same way from `icon.svg`. Programs without
+an icon show the box, `package`.
+
 ## Parts of a window
 
 | Part | Rule |

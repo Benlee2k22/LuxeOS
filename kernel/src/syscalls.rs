@@ -13,6 +13,7 @@ use crate::channels::{self, Message};
 use crate::files::{self, File, Opened};
 use crate::memory::SharedMemory;
 use crate::process::{self, Ending, Handle, Item, Launch, Process, StartError};
+use crate::rights::Owner;
 use crate::{console, network, power, reports, sched, screen, streams, timer};
 
 /// Most bytes that one call moves to or from a file.
@@ -40,6 +41,7 @@ pub extern "sysv64" fn handle(number: u64, a: u64, b: u64, c: u64, d: u64) -> i6
 }
 
 fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Result<u64, Error> {
+    let owner = &process.owner;
     match number {
         abi::EXIT => process.stop(Ending::Finished(a as i32)),
         abi::SLEEP => {
@@ -104,10 +106,11 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
             changeable_file(&handle)?.set_size(b)?;
         }
         abi::LIST => return list(process, a, b, c, d),
-        abi::CREATE_FOLDER => files::create_folder(&path(process, a, b)?)?,
-        abi::REMOVE => files::remove(&path(process, a, b)?)?,
-        abi::RENAME => files::rename(&path(process, a, b)?, &path(process, c, d)?)?,
+        abi::CREATE_FOLDER => files::create_folder(&changeable(process, a, b)?)?,
+        abi::REMOVE => files::remove(&changeable(process, a, b)?)?,
+        abi::RENAME => files::rename(&changeable(process, a, b)?, &changeable(process, c, d)?)?,
         abi::REPORT => {
+            owner.may_see(a)?;
             let text = reports::get(a)?;
             let shown = text.len().min(usize::try_from(c).unwrap_or(usize::MAX));
             process.write(b, &text.as_bytes()[..shown])?;
@@ -119,9 +122,13 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
             let writer = process.add_handle(Handle::new(Item::Writer(writer), true))?;
             process.write(a, [reader, writer].map(u64::to_le_bytes).as_flattened())?;
         }
-        abi::START => return start(process, a),
+        abi::START => {
+            owner.may_manage()?;
+            return start(process, a);
+        }
         abi::WAIT => return wait(process, a, b, c),
         abi::STOP => {
+            owner.may_manage()?;
             let programs = process::all();
             let program = programs.iter().find(|p| p.id == a).ok_or(Error::NotFound)?;
             program.stop(Ending::Stopped);
@@ -136,6 +143,7 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
         }
         abi::SET_FOLDER => {
             let path = path(process, a, b)?;
+            owner.may_read(&path)?;
             match files::open(&path, false)? {
                 Opened::Folder(_) => process.set_folder(path),
                 Opened::File(_) => return Err(Error::WrongKind),
@@ -151,11 +159,14 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
             let (columns, rows) = console::size();
             return Ok((columns << 16 | rows) as u64);
         }
-        abi::POWER => match a {
-            abi::POWER_OFF => power::stop_computer(false, process.id),
-            abi::POWER_RESTART => power::stop_computer(true, process.id),
-            _ => return Err(Error::BadValue),
-        },
+        abi::POWER => {
+            owner.may_manage()?;
+            match a {
+                abi::POWER_OFF => power::stop_computer(false, process.id),
+                abi::POWER_RESTART => power::stop_computer(true, process.id),
+                _ => return Err(Error::BadValue),
+            }
+        }
         abi::DATE => return Ok(files::seconds_now()),
         abi::SHARE => {
             if a == 0 || a > abi::LARGEST_SHARED {
@@ -166,11 +177,14 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
         }
         abi::MAP_SHARED => return process.map_shared(shared_memory(process, a)?),
         abi::SERVE => {
+            owner.may_manage()?;
             let listener = channels::serve(text(process, a, b, abi::LONGEST_SERVICE)?)?;
             return process.add_handle(Handle::new(Item::Listener(listener), false));
         }
         abi::CONNECT => {
-            let channel = channels::connect(&text(process, a, b, abi::LONGEST_SERVICE)?)?;
+            let name = text(process, a, b, abi::LONGEST_SERVICE)?;
+            owner.may_connect(&name)?;
+            let channel = channels::connect(&name)?;
             return process.add_handle(Handle::new(Item::Channel(channel), true));
         }
         abi::ACCEPT => {
@@ -202,12 +216,14 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
         abi::RECEIVE => return receive(process, a, b, c, d),
         abi::WAIT_ANY => return wait_any(process, a, b, c),
         abi::TAKE_SCREEN => {
+            owner.may_manage()?;
             let (owner, mut memory) = screen::take(process)?;
             memory.screen.address = process.map_screen(&memory)?;
             process.write(a, &memory.screen.to_bytes())?;
             return process.add_handle(Handle::new(Item::Screen(owner), false));
         }
         abi::TAKE_NETWORK => {
+            owner.may_manage()?;
             let owner = network::take()?;
             return process.add_handle(Handle::new(Item::Network(owner), true));
         }
@@ -228,7 +244,23 @@ fn perform(process: &Arc<Process>, number: u64, [a, b, c, d]: [u64; 4]) -> Resul
             }
             process.write(a, bytes)?;
         }
-        abi::SET_DATE => files::set_clock(a)?,
+        abi::SET_DATE => {
+            owner.may_manage()?;
+            files::set_clock(a)?;
+        }
+        abi::NUMBER => {
+            let handle = process.handle(a)?;
+            let Item::Process(program) = &handle.item else { return Err(Error::WrongKind) };
+            return Ok(program.id);
+        }
+        abi::COPIES => {
+            match a {
+                abi::COPIES_LOOK => {}
+                abi::COPIES_KEEP => owner.may_manage()?,
+                _ => owner.may_choose_system()?,
+            }
+            return files::copies(a);
+        }
         _ => return Err(Error::UnknownCall),
     }
     Ok(0)
@@ -255,6 +287,12 @@ fn path(process: &Process, address: u64, length: u64) -> Result<String, Error> {
     if path.len() > abi::LONGEST_PATH { Err(Error::BadName) } else { Ok(path) }
 }
 
+/// The same for something that is about to change, if the program may do that.
+fn changeable(process: &Process, address: u64, length: u64) -> Result<String, Error> {
+    let path = path(process, address, length)?;
+    process.owner.may_change(&path).map(|()| path)
+}
+
 fn open(process: &Process, address: u64, length: u64, options: u64) -> Result<u64, Error> {
     const ALL: u64 = abi::OPEN_WRITE | abi::OPEN_CREATE | abi::OPEN_AT_END;
     let writable = options & abi::OPEN_WRITE != 0;
@@ -262,8 +300,14 @@ fn open(process: &Process, address: u64, length: u64, options: u64) -> Result<u6
     if options & !ALL != 0 || create && !writable {
         return Err(Error::BadValue);
     }
+    let path = path(process, address, length)?;
+    if writable {
+        process.owner.may_change(&path)?;
+    } else {
+        process.owner.may_read(&path)?;
+    }
     let mut end = 0;
-    let item = match files::open(&path(process, address, length)?, create)? {
+    let item = match files::open(&path, create)? {
         Opened::File(file) => {
             if options & abi::OPEN_AT_END != 0 {
                 end = file.info()?.size;
@@ -369,6 +413,7 @@ fn start(process: &Process, address: u64) -> Result<u64, Error> {
     let program = Process::start(Launch {
         name: path.rsplit('/').next().unwrap_or(&path),
         file: &file,
+        owner: Owner::of(&path),
         arguments: &arguments,
         streams,
         folder: process.folder(),

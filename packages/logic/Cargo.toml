@@ -1,0 +1,14 @@
+[package]
+name = "luxe-package-logic"
+description = "The rules of the games and tools in the Luxe Store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

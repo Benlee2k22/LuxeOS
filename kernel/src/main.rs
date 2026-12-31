@@ -18,6 +18,7 @@ mod panic;
 mod power;
 mod process;
 mod reports;
+mod rights;
 mod sched;
 mod screen;
 mod serial;
@@ -37,6 +38,7 @@ use alloc::vec::Vec;
 use luxe_acpi::InterruptModel;
 use luxe_boot_protocol::{BOOT_MAGIC, BootInfo, MemorySummary, PROTOCOL_VERSION};
 use luxe_pci::{Category, Device};
+use rights::Owner;
 
 use arch::percpu::PerCpu;
 use arch::{apic, clock, cpu, gdt, interrupts, paging, pci, percpu, ps2, smp, syscall};
@@ -141,7 +143,7 @@ fn finish_start(
     if let Some(name) = drivers::find_mouse(&devices) {
         kinfo!("mouse: {name} tells its position");
     }
-    start_files(&devices, &mut screen);
+    start_files(&devices, info.copy as usize, &mut screen);
     let network = drivers::find_network_card(&devices).map(network::init);
     start_processors(info, &model, &mut screen);
 
@@ -262,10 +264,10 @@ fn launch(
     streams: [Arc<Handle>; 3],
     foreground: bool,
 ) -> Result<Arc<Process>, StartError> {
-    let file = files::read(&format!("/system/programs/{name}"), luxe_abi::MEMORY_LIMIT)
-        .map_err(StartError::File)?;
-    let folder = "/".into();
-    Process::start(Launch { name, file: &file, arguments, streams, folder, foreground })
+    let path = format!("/system/programs/{name}");
+    let file = files::read(&path, luxe_abi::MEMORY_LIMIT).map_err(StartError::File)?;
+    let (folder, owner) = ("/".into(), Owner::of(&path));
+    Process::start(Launch { name, file: &file, owner, arguments, streams, folder, foreground })
 }
 
 /// A program that tests the kernel, and what it writes.
@@ -512,7 +514,7 @@ fn find_devices(screen: &mut StartScreen) -> Vec<Device> {
 }
 
 /// Starts the disk drivers and makes the files on the disk available.
-fn start_files(devices: &[Device], screen: &mut StartScreen) {
+fn start_files(devices: &[Device], copy: usize, screen: &mut StartScreen) {
     let disks = drivers::find_disks(devices);
     match disks.first() {
         Some(disk) => {
@@ -525,7 +527,7 @@ fn start_files(devices: &[Device], screen: &mut StartScreen) {
             screen.detail(Detail::Storage, "Not found");
         }
     }
-    if let Err(problem) = files::start(disks) {
+    if let Err(problem) = files::start(disks, copy) {
         return screen.failed(Step::Files, problem);
     }
     match files::clear_temporary().and_then(|()| files::self_test()) {

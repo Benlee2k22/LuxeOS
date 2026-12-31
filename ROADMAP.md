@@ -12,9 +12,9 @@ A phase is done when its features work in a real boot and the tests pass.
 | 6 | Graphics engine | Done |
 | 7 | Desktop environment | Done |
 | 8 | Native applications | Done |
-| 9 | Networking | Done, waiting for review |
-| 10 | Package management | Next |
-| 11 | Physical hardware | Planned |
+| 9 | Networking | Done |
+| 10 | Package management | Done, waiting for review |
+| 11 | Physical hardware | Next |
 | 12 | Installer | Planned |
 | 13 | Application compatibility | Planned |
 | 14 | Optimisation and release | Planned |
@@ -138,11 +138,30 @@ connections from outside follow when something needs them.
 
 ## Phase 10: package management
 
-1. A format for packages, with signatures
-2. Installing, removing and updating programs
-3. A repository, for example on GitHub
-4. System updates that can be taken back
-5. Luxe Store, the program for all of this
-6. Rules for what a program may do, such as using the network or all files
+- [x] A format for packages, with signatures (Ed25519) and checksums (SHA-256)
+- [x] `luxe`: install, remove, update, upgrade, search, list, info, clean, repair, undo
+- [x] Packages that need others, and removing those that nobody needs
+- [x] Installing from a file, without a network
+- [x] Repositories in a folder or on the web, with a signed list that cannot go back
+- [x] Changes that happen completely or not at all
+- [x] Rules for installed programs, kept by the kernel: network, files, or neither
+- [x] Two copies of the system, updates in the one that rests, and the way back
+- [x] Updates that only fetch what has changed
+- [x] Luxe Store, and a page for updates in Settings
+- [x] Automatic updates for those who want them. Off until somebody turns them on
+- [x] The first packages
+- [ ] Packages on the internet, once the owner agrees
+- [ ] Tried in VirtualBox on the owner's PC
+
+A lock screen with a password needs accounts, which come with the installer.
+
+## Phase 11: physical hardware
+
+1. USB, with keyboards, mice and storage
+2. Interrupts over the I/O APIC for old chipsets
+3. Network cards and graphics of real computers
+4. Sound
+5. Batteries, temperatures and sleep
+6. Starting from a USB stick, without touching the disks of the computer
 
 Later phases follow the project brief and get a detailed list when they start.

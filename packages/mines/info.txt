@@ -1,0 +1,10 @@
+name: mines
+version: 1.0.0
+kind: program
+title: Mines
+summary: Find every mine without stepping on one
+about: Three sizes, from a quick round to 99 mines. The first field is always free.
+about: The left button opens a field, the right one marks a mine. A click on a number opens everything around it once all of its mines are marked. Best times are kept.
+app: mines
+needs: luxe-os 0.0.10
+news: The first version

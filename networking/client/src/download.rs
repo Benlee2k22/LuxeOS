@@ -1,6 +1,7 @@
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::fmt;
 
 use luxe_http::{Answer, Problem as HttpProblem, Stream, Url, request};
@@ -50,6 +51,8 @@ pub struct Download {
     pub url: Url,
     /// Bytes of the file, if the server told.
     pub length: Option<u64>,
+    /// The place of the first byte in the file. Only for parts it is not 0.
+    pub start: u64,
 }
 
 /// Seconds since 1970 in universal time, for certificates.
@@ -68,6 +71,45 @@ fn own_certificates() -> Vec<Vec<u8>> {
     items.iter().filter_map(read).flat_map(|file| luxe_tls::certificates(&file)).collect()
 }
 
+/// Gets some bytes of a file, from the first to the one after the last. If the
+/// server only gives out whole files, the rest of it is skipped.
+pub fn get_part(
+    url: &Url,
+    (from, to): (u64, u64),
+    mut receive: impl FnMut(&[u8]) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let place = Cell::new(0);
+    let mut is_complete = false;
+    let result = fetch(
+        url,
+        Some((from, to)),
+        &mut |download| {
+            place.set(download.start);
+            if download.start > from {
+                let text = "the server sends another part of the file";
+                return Err(Failure::Problem(text.into()));
+            }
+            Ok(())
+        },
+        &mut |bytes| {
+            let start = place.get();
+            let end = start + bytes.len() as u64;
+            place.set(end);
+            let (first, last) = (from.clamp(start, end), to.clamp(start, end));
+            if first < last {
+                receive(&bytes[(first - start) as usize..(last - start) as usize])?;
+            }
+            is_complete = end >= to;
+            if end > to { Err(Failure::Stopped) } else { Ok(()) }
+        },
+    );
+    match result {
+        Err(Failure::Stopped) | Ok(()) if is_complete || from == to => Ok(()),
+        Ok(()) => Err(Failure::Problem("the file is shorter than it should be".into())),
+        Err(failure) => Err(failure),
+    }
+}
+
 /// Gets a file from the web. `start` hears about it before the first bytes, and
 /// `receive` gets the contents piece by piece. Both can stop by returning an
 /// error.
@@ -75,6 +117,15 @@ pub fn get(
     url: &Url,
     mut start: impl FnMut(&Download) -> Result<(), Failure>,
     mut receive: impl FnMut(&[u8]) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    fetch(url, None, &mut start, &mut receive)
+}
+
+fn fetch(
+    url: &Url,
+    part: Option<(u64, u64)>,
+    start: &mut dyn FnMut(&Download) -> Result<(), Failure>,
+    receive: &mut dyn FnMut(&[u8]) -> Result<(), Failure>,
 ) -> Result<(), Failure> {
     let mut url = url.clone();
     for _ in 0..MOST_MOVES {
@@ -86,10 +137,10 @@ pub fn get(
                     .map_err(|problem: TlsProblem<Problem>| {
                         Failure::Problem(problem.to_string())
                     })?;
-            exchange(&mut secure, &url, &mut start, &mut receive)?
+            exchange(&mut secure, (&url, part), start, receive)?
         } else {
             let mut connection = connection;
-            exchange(&mut connection, &url, &mut start, &mut receive)?
+            exchange(&mut connection, (&url, part), start, receive)?
         };
         match next {
             None => return Ok(()),
@@ -107,12 +158,12 @@ pub fn get(
 /// One request and its answer. Returns the new address if the page has moved.
 fn exchange<S: Stream>(
     stream: &mut S,
-    url: &Url,
+    (url, part): (&Url, Option<(u64, u64)>),
     start: &mut dyn FnMut(&Download) -> Result<(), Failure>,
     receive: &mut dyn FnMut(&[u8]) -> Result<(), Failure>,
 ) -> Result<Option<Url>, Failure> {
     stream
-        .write(request(url).as_bytes())
+        .write(request(url, part).as_bytes())
         .map_err(|problem| Failure::Problem(problem.to_string()))?;
     let (answer, mut body) = Answer::read(stream).map_err(explain)?;
     if answer.is_moved() {
@@ -121,10 +172,15 @@ fn exchange<S: Stream>(
         let problem = || Failure::Problem("the server sends us to a wrong address".into());
         return next.map(Some).ok_or_else(problem);
     }
-    if answer.code != 200 {
-        return Err(Failure::Code(answer.code));
-    }
-    start(&Download { url: url.clone(), length: answer.length })?;
+    let first = match answer.code {
+        200 => 0,
+        206 if part.is_some() => {
+            let problem = || Failure::Problem("the server does not say which part it sends".into());
+            answer.start.ok_or_else(problem)?
+        }
+        code => return Err(Failure::Code(code)),
+    };
+    start(&Download { url: url.clone(), length: answer.length, start: first })?;
     loop {
         let part = body.next_part().map_err(explain)?;
         if part.is_empty() {

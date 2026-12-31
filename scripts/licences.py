@@ -13,7 +13,7 @@ data = json.loads(subprocess.run(command, cwd=root, capture_output=True, check=T
 packages = {package["id"]: package for package in data["packages"]}
 nodes = {node["id"]: node for node in data["resolve"]["nodes"]}
 # Follow what the programs, the kernel and the bootloader really contain.
-waiting = [id for id, p in packages.items() if p["name"] in ("luxe-programs", "luxe-kernel", "luxe-boot")]
+waiting = [id for id, p in packages.items() if p["name"] in ("luxe-programs", "luxe-package-programs", "luxe-kernel", "luxe-boot")]
 used = set()
 while waiting:
     id = waiting.pop()

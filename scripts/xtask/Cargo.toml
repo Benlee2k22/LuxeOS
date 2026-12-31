@@ -10,8 +10,11 @@ publish.workspace = true
 
 [dependencies]
 fontdue = "0.9.3"
+getrandom.workspace = true
 luxe-block.workspace = true
+luxe-boot-protocol.workspace = true
 luxe-fat32.workspace = true
+luxe-package = { workspace = true, features = ["files"] }
 png = "0.18"
 
 [dev-dependencies]

@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+pub mod packages;
 pub mod settings;
 pub mod toolkit;
 pub mod transfer;

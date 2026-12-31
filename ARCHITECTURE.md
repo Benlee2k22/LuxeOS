@@ -2,9 +2,10 @@
 
 ## Start-up
 
-1. The UEFI firmware runs `EFI/BOOT/BOOTX64.EFI`, our bootloader.
-2. The bootloader reads `luxe/kernel.elf`, checks it and copies each section to
-   memory.
+1. The UEFI firmware runs `EFI/BOOT/BOOTX64.EFI`, the chooser. It starts the bootloader
+   of one of the two copies of Luxe OS, `luxe/a/boot.efi` or `luxe/b/boot.efi`.
+2. The bootloader reads `kernel.elf` from the same folder, checks it and copies each
+   section to memory.
 3. It builds new page tables, picks the screen mode, finds the ACPI tables and
    ends UEFI Boot Services.
 4. It switches to the new page tables and stack and calls the kernel's `_start`.
@@ -23,8 +24,8 @@
 
 | Folder | Crate | Role |
 |---|---|---|
-| `bootloader/` | `luxe-boot` | UEFI bootloader |
-| `bootloader/protocol/` | `luxe-boot-protocol` | Data passed to the kernel, ELF reader, memory map |
+| `bootloader/` | `luxe-boot` | The chooser and the UEFI bootloader |
+| `bootloader/protocol/` | `luxe-boot-protocol` | Data passed to the kernel, ELF reader, memory map, choice between the two copies |
 | `kernel/` | `luxe-kernel` | The kernel |
 | `architecture/acpi/` | `luxe-acpi` | ACPI table reader, no unsafe code |
 | `memory/` | `luxe-memory` | Page allocator and heap |
@@ -38,6 +39,9 @@
 | `networking/http/` | `luxe-http` | Web addresses, requests and answers, no unsafe code |
 | `networking/tls/` | `luxe-tls` | Encrypted connections, no unsafe code |
 | `networking/client/` | `luxe-web` | Connections and downloads for programs |
+| `packages/format/` | `luxe-package` | Packages, signatures, repositories and what to install, no unsafe code |
+| `packages/logic/` | `luxe-package-logic` | Rules of the games and tools in the store, no unsafe code |
+| `packages/programs/` | `luxe-package-programs` | The programs in the packages |
 | `scheduler/` | `luxe-scheduler` | Decides which thread runs next, no unsafe code |
 | `sdk/abi/` | `luxe-abi` | Numbers and rules of the system calls |
 | `sdk/` | `luxe-sdk` | What programs are written with |
@@ -55,7 +59,8 @@
 
 Other folders from the project plan are added when they get real contents.
 
-The kernel uses no third-party crates. The bootloader uses `uefi`, `luxe-pictures`
+Packages use `ed25519-dalek`, `sha2` and
+`miniz_oxide`. The kernel uses no third-party crates. The bootloader uses `uefi`, `luxe-pictures`
 uses `miniz_oxide` and `zune-jpeg`, and the build tool uses `fontdue` and `png`. The
 network service uses `smoltcp`, and HTTPS uses `rustls` with `rustls-rustcrypto` and
 `webpki-roots`. `scripts/licences.py` collects their licences.
@@ -116,7 +121,7 @@ start-up and panics if one is.
   data through its own map after checking that the program owns the address.
 - Breaking a rule ends the program, not the system. Its memory goes back, which
   the start-up checks verify to the byte.
-- Programs are files in `/system/programs`.
+- Programs are files in `/system/programs`, and in `/programs` those from the Luxe Store.
 
 ## Storage
 
@@ -132,13 +137,48 @@ From bottom to top:
 4. **FAT32.** Changes happen in an order that keeps the disk usable if the power
    fails in between: contents first, then the folder entry that leads to them.
 5. **Files** (`kernel/src/files.rs`). `/` is the data partition. `/system` is the
-   part of the boot partition that belongs to Luxe OS, and it is read-only.
+   running copy of Luxe OS on the boot partition, and it is read-only. `/update` is
+   the other copy.
 6. **System calls.** Programs hold handles. The kernel closes them when the
    program ends, in whatever way.
 
 The filesystem and the cache know nothing about the kernel. The build tool uses
 the same code to create disk images, and unit tests run it against a simple model
 and `fsck.fat`.
+
+## Packages
+
+A package is one file: `LUXEPKG1`, a signature, the length of the description, the
+description, and then each file packed with DEFLATE. The description is plain text with
+the name, version, needs, rights and news, and the size and SHA-256 of every file. The
+Ed25519 signature covers the description, and so everything. An index lists the packages
+of a repository with a hash of each description. It is signed too, and its number only
+grows, so that nobody can hide an update behind an old list. The keys that count are in
+`/system/keys`.
+
+Only the program `luxe` changes what is installed. The Luxe Store starts it and shows
+what it says. Each version gets a folder, `/programs/NAME/VERSION`. When all files are
+there, one write changes the list of what is installed. The list exists twice, and the
+older one is replaced, so there is always a good one, and the other is the way back.
+
+**Rights** (`kernel/src/rights.rs`). What a program may do depends on where its file is:
+
+| From | May |
+|---|---|
+| `/system/programs` | Everything except changing `/programs` and `/update` |
+| `/system/programs/luxe` | That as well |
+| `/programs/NAME/VERSION` | Show windows, keep settings in `/settings/programs/NAME`, read `/system` and `/programs`. The network and the files of the person only if its description asks for it and nobody took it away |
+| Anywhere else | Show windows, read `/system` and `/programs` |
+
+Installed programs can never read or change other settings, start or stop programs, turn
+the computer off or read the kernel log.
+
+**Updates of the system.** The boot partition has two complete copies. An update goes
+into the one that rests: files that have not changed are copied, only the others come
+from the network. Then a small file says that this copy starts next, with two tries. The
+chooser counts them. When the desktop has been open for ten seconds, or the terminal
+waits for a command, the new copy counts as good. If that never happens, the old one
+starts again, and says so. `luxe undo luxe-os` goes back on purpose.
 
 ## Terminal and shell
 

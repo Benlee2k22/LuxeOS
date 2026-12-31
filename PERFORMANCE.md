@@ -11,6 +11,33 @@ Only real measurements go in this file, with the setup they came from.
 | Base installation | below 3 GB | No installer yet |
 | Boot time | below 5 s on suitable hardware | Not measured on hardware |
 
+## 0.0.10 (31 December 2026)
+
+Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.
+
+| Machine | Firmware and chooser | Bootloader | Kernel |
+|---|---|---|---|
+| 512 MB, 2 CPUs, 1280×800, virtio | 1402 ms | 27 ms | 467 ms |
+| 128 MB, 1 CPU, 1024×768, SATA | 1411 ms | 19 ms | 372 ms |
+| 6 GB, 4 CPUs, 1920×1080, NVMe | 1497 ms | 30 ms | 970 ms |
+| 512 MB, 2 CPUs, 2880×1800, SATA | 1508 ms | 33 ms | 415 ms |
+
+The test computer has two processors, so the machine with four has to share them, and its
+time changes a lot from run to run.
+
+- The system takes 12.6 MB on the disk, with 1 MB of packages. As an update, packed, it has
+  6.3 MB. An update in which only one small file is different sent 10 KB. A real one
+  usually changes the kernel and many programs, so expect more.
+- Mines is 85 KB to download and 168 KB on the disk. `read-page` has 1.7 MB, almost all of
+  it for encryption.
+- 28 of 28 power cuts at random moments, during installing, removing, undoing and updating
+  the system, left a computer that started and passed `luxe repair`. The disks had no
+  mistakes afterwards.
+- 60 of 60 starts passed with 1, 2 and 8 processors, and 25 of 25 in which the virtual
+  machine stood still for 1.4 seconds.
+- One picture of the desktop at 1280×800 took 9.0 ms on average and 41 ms at most, over 263
+  pictures.
+
 ## 0.0.9 (31 December 2026)
 
 Same QEMU setup as 0.0.1 below, one run of `cargo xtask test`.

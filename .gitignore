@@ -1,3 +1,6 @@
 /target
 /build
+# Never publish the secret key.
+/signing-key
+*.key
 *.img

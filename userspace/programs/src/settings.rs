@@ -159,6 +159,11 @@ pub fn make_folder(path: &str) -> Result<(), Error> {
     }
 }
 
+/// The picture of an icon. Installed programs bring their own.
+pub fn icon_path(name: &str) -> String {
+    if name.starts_with('/') { name.into() } else { format!("/system/icons/{name}.qoi") }
+}
+
 /// The icon for a file, by its name.
 pub fn file_icon(name: &str) -> &'static str {
     let name = name.to_ascii_lowercase();
@@ -335,6 +340,9 @@ pub fn empty_bin() -> Result<(), Error> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct App {
     pub program: String,
+    /// Where the program is.
+    pub path: String,
+    /// A name in `/system/icons`, or the path of a picture.
     pub icon: String,
     pub name: String,
     /// Always in the taskbar.
@@ -343,9 +351,10 @@ pub struct App {
 
 /// The programs with windows that are on this computer. `/system/apps.txt` holds
 /// their names and icons. A plus marks those that are always in the taskbar.
+/// Programs from the Luxe Store follow.
 pub fn installed_apps() -> Vec<App> {
     let list = files::read("/system/apps.txt").unwrap_or_default();
-    String::from_utf8_lossy(&list)
+    let mut apps: Vec<App> = String::from_utf8_lossy(&list)
         .lines()
         .filter_map(|line| {
             let (line, pinned) = match line.strip_prefix('+') {
@@ -354,8 +363,17 @@ pub fn installed_apps() -> Vec<App> {
             };
             let mut words = line.splitn(3, ' ');
             let (program, icon, name) = (words.next()?, words.next()?, words.next()?);
-            Some(App { program: program.into(), icon: icon.into(), name: name.into(), pinned })
+            let path = format!("/system/programs/{program}");
+            let (program, icon, name) = (program.into(), icon.into(), name.into());
+            Some(App { program, path, icon, name, pinned })
         })
-        .filter(|app| files::info(&format!("/system/programs/{}", app.program)).is_ok())
-        .collect()
+        .filter(|app| files::info(&app.path).is_ok())
+        .collect();
+    for app in crate::packages::apps() {
+        // Nothing takes the place of a program of the system.
+        if !apps.iter().any(|other| other.program == app.program) {
+            apps.push(app);
+        }
+    }
+    apps
 }

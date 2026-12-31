@@ -69,6 +69,12 @@ pub const COMMANDS: &[Command] = &[
     program(Files, "search <text> [file]", "Shows the lines that contain a text", &["grep"]),
     program(Files, "count [file]", "Counts lines, words and bytes", &["wc"]),
     program(Programs, "programs", "Shows what is running", &["ps", "top", "tasks"]),
+    program(
+        Programs,
+        "luxe [command]",
+        "Installs, updates and removes programs",
+        &["apt", "winget"],
+    ),
     program(Programs, "stop <name or number>", "Stops a program", &["kill"]),
     program(System, "system", "Describes this computer", &["free", "df", "uptime", "uname"]),
     program(System, "devices", "Lists the devices", &["lspci"]),

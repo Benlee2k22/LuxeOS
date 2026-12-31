@@ -1,7 +1,8 @@
 //! Files and folders.
 //!
 //! All paths start at `/`, which is the data partition. `/system` shows the
-//! part of the boot partition that belongs to Luxe OS, and nobody can change it.
+//! running copy of Luxe OS on the boot partition, and nobody can change it.
+//! `/update` is the other copy, which updates replace.
 
 use alloc::boxed::Box;
 use alloc::format;
@@ -9,10 +10,11 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-use luxe_abi::{Date, Error, Info, Kind};
+use luxe_abi::{self as abi, Date, Error, Info, Kind};
 use luxe_block::{BlockDevice, Cache, DiskError, Partition, gpt};
+use luxe_boot_protocol::choice::{self, Choice, Other};
 use luxe_fat32::{NodeId, Timestamp, Volume};
 
 use crate::arch::rtc;
@@ -23,9 +25,8 @@ use crate::{kinfo, kwarn, memory, timer};
 
 type Result<T> = core::result::Result<T, Error>;
 
-/// The folder of the boot partition that appears as `/system`.
-const SYSTEM_FOLDER: &str = "luxe";
 const SYSTEM: &str = "system";
+const UPDATE: &str = "update";
 /// Everything in here is deleted at start-up.
 const TEMPORARY: &str = "/temporary";
 
@@ -53,7 +54,8 @@ impl BlockDevice for SharedDisk {
 type AnyVolume = Volume<Partition<SharedDisk>>;
 
 struct Mount {
-    volume: Mutex<AnyVolume>,
+    /// `/system` and `/update` are on the same one.
+    volume: Arc<Mutex<AnyVolume>>,
     /// The folder of the volume where the mount starts.
     base: &'static str,
     writable: bool,
@@ -62,9 +64,13 @@ struct Mount {
 struct Mounts {
     data: Option<Arc<Mount>>,
     system: Option<Arc<Mount>>,
+    update: Option<Arc<Mount>>,
 }
 
-static MOUNTS: SpinLock<Mounts> = SpinLock::new(Mounts { data: None, system: None });
+static MOUNTS: SpinLock<Mounts> = SpinLock::new(Mounts { data: None, system: None, update: None });
+
+/// The copy of the system that runs.
+static COPY: AtomicUsize = AtomicUsize::new(0);
 
 /// Seconds from 1970 to the start of the kernel, in local time.
 static STARTED: AtomicU64 = AtomicU64::new(0);
@@ -134,12 +140,15 @@ pub fn normalize(path: &str) -> String {
 fn resolve(path: &str) -> Result<(Arc<Mount>, String)> {
     let path = normalize(path);
     let (first, rest) = path[1..].split_once('/').unwrap_or((&path[1..], ""));
-    let is_system = first.eq_ignore_ascii_case(SYSTEM);
     let mounts = MOUNTS.lock();
-    let mount = if is_system { mounts.system.clone() } else { mounts.data.clone() };
+    let (mount, is_part) = match first {
+        first if first.eq_ignore_ascii_case(SYSTEM) => (mounts.system.clone(), true),
+        first if first.eq_ignore_ascii_case(UPDATE) => (mounts.update.clone(), true),
+        _ => (mounts.data.clone(), false),
+    };
     drop(mounts);
     let mount = mount.ok_or(Error::NotFound)?;
-    let inside = if is_system { format!("{}/{rest}", mount.base) } else { path };
+    let inside = if is_part { format!("{}/{rest}", mount.base) } else { path };
     Ok((mount, inside))
 }
 
@@ -215,9 +224,10 @@ pub fn open(path: &str, create: bool) -> Result<Opened> {
     volume.close(node);
     let items = items.map_err(explain)?;
     let mut items: Vec<_> = items.into_iter().map(|i| (i.name, convert(i.info))).collect();
-    if mount.writable && inside == "/" {
-        // Whatever has this name on the data partition cannot be reached.
-        items.retain(|(name, _)| !name.eq_ignore_ascii_case(SYSTEM));
+    if inside == "/" {
+        // Whatever has these names on the data partition cannot be reached. The
+        // other copy concerns nobody but the package manager.
+        items.retain(|(name, _)| ![SYSTEM, UPDATE].iter().any(|n| name.eq_ignore_ascii_case(n)));
         items.push((SYSTEM.into(), Info { size: 0, modified: seconds_now(), kind: Kind::Folder }));
     }
     Ok(Opened::Folder(items))
@@ -275,7 +285,7 @@ pub fn rename(from: &str, to: &str) -> Result<()> {
     let (mount, from) = resolve(from)?;
     let (target, to) = resolve(to)?;
     if !Arc::ptr_eq(&mount, &target) {
-        // One of them is always the system.
+        // One of them is always a copy of the system.
         return Err(Error::ReadOnly);
     }
     change(&mount, |volume| volume.rename(&from, &to))
@@ -284,13 +294,70 @@ pub fn rename(from: &str, to: &str) -> Result<()> {
 /// Finishes all changes and lets nobody start new ones. For the last moments
 /// before the computer turns off.
 pub fn close_for_good() {
-    let Some(mount) = MOUNTS.lock().data.clone() else { return };
-    let mut volume = mount.volume();
-    if let Err(e) = volume.flush() {
-        kwarn!("files: {e:?}");
+    let mounts = {
+        let mounts = MOUNTS.lock();
+        [mounts.data.clone(), mounts.update.clone()]
+    };
+    for mount in mounts.iter().flatten() {
+        let mut volume = mount.volume();
+        if let Err(e) = volume.flush() {
+            kwarn!("files: {e:?}");
+        }
+        // The volume stays locked.
+        core::mem::forget(volume);
     }
-    // The volume stays locked.
-    core::mem::forget(volume);
+}
+
+/// Changes which copy of the system starts, and returns the state from before as
+/// `abi::COPIES` describes it.
+pub fn copies(action: u64) -> Result<u64> {
+    let running = COPY.load(Ordering::Relaxed);
+    let update = MOUNTS.lock().update.clone().ok_or(Error::NotFound)?;
+    let mut volume = update.writable()?;
+    let mut read = |path| {
+        let node = volume.open(path, false).ok()?;
+        let mut data = [0; choice::SIZE];
+        let length = volume.read(node, 0, &mut data);
+        volume.close(node);
+        Choice::parse(&data[..length.ok()?])
+    };
+    let (now, place) = Choice::newest(choice::FILES.map(&mut read));
+    let is_trial = running != now.normal;
+    let new = match action {
+        abi::COPIES_LOOK => None,
+        // With this, the failure of the other copy counts as noticed.
+        abi::COPIES_KEEP if now.other == Other::Failed => Some(now.with(Other::Unfinished)),
+        abi::COPIES_KEEP => now.keep(running),
+        // The old copy is the way back until the new one is kept.
+        _ if is_trial => return Err(Error::InUse),
+        abi::COPIES_CHANGE => {
+            let lost = volume.free_lost().map_err(explain)?;
+            if lost > 0 {
+                kinfo!("files: {lost} lost pieces of the boot partition are free again");
+            }
+            Some(now.with(Other::Unfinished))
+        }
+        abi::COPIES_NEXT => Some(now.with(Other::Next(choice::TRIES))),
+        abi::COPIES_STAY if matches!(now.other, Other::Next(_)) => Some(now.with(Other::Ready)),
+        abi::COPIES_STAY => None,
+        _ => return Err(Error::BadValue),
+    };
+    if let Some(new) = new {
+        // First everything else, so that the choice never leads to half a copy.
+        volume.flush().map_err(explain)?;
+        let node = volume.open(choice::FILES[place], true).map_err(explain)?;
+        let result = volume.write(node, 0, &new.write());
+        volume.close(node);
+        result.and_then(|()| volume.flush()).map_err(explain)?;
+        kinfo!("files: {new:?}");
+    }
+    let other = match now.other {
+        Other::Unfinished => abi::OTHER_UNFINISHED,
+        Other::Ready => abi::OTHER_READY,
+        Other::Next(_) => abi::OTHER_NEXT,
+        Other::Failed => abi::OTHER_FAILED,
+    };
+    Ok(other + if running == now.normal { 0 } else { abi::ON_TRIAL })
 }
 
 pub struct Space {
@@ -307,8 +374,10 @@ pub fn space() -> Option<Space> {
 /// Finds the disk with Luxe OS and makes its files available. Returns what is
 /// wrong otherwise.
 ///
-/// Only the partition made for the files of Luxe OS is ever written to.
-pub fn start(disks: Vec<Disk>) -> core::result::Result<(), &'static str> {
+/// Only the two partitions of Luxe OS are ever written to, and on the boot
+/// partition only the copy of the system that is not running. `copy` is the one
+/// that is.
+pub fn start(disks: Vec<Disk>, copy: usize) -> core::result::Result<(), &'static str> {
     match rtc::read() {
         Some(date) => {
             kinfo!("clock: {date}");
@@ -317,9 +386,11 @@ pub fn start(disks: Vec<Disk>) -> core::result::Result<(), &'static str> {
         None => kwarn!("the clock of this computer is not set"),
     }
 
+    let copy = copy.min(1);
+    COPY.store(copy, Ordering::Relaxed);
     // A sixteenth of the memory, within reason.
     let cache = (memory::usage().free / 16).clamp(1 << 20, 32 << 20) as usize;
-    let mut system = None;
+    let mut found_system = false;
     for disk in disks {
         let mut shared =
             SharedDisk(Arc::new(Mutex::new(Cache::new(drivers::counted(disk.device), cache))));
@@ -331,30 +402,38 @@ pub fn start(disks: Vec<Disk>) -> core::result::Result<(), &'static str> {
                 continue;
             }
         };
-        let mount = |kind, base, writable| {
+        let mount = |kind| {
             let entry = partitions.iter().find(|entry| entry.kind == kind)?;
             let partition = Partition::new(shared.clone(), entry.start, entry.sectors)?;
             match Volume::mount(partition) {
-                Ok(volume) => Some(Mount { volume: Mutex::new(volume), base, writable }),
+                Ok(volume) => Some(Arc::new(Mutex::new(volume))),
                 Err(e) => {
                     kwarn!("partition {}: {e:?}", entry.name);
                     None
                 }
             }
         };
-        let boot = mount(gpt::EFI_SYSTEM, SYSTEM_FOLDER, false).filter(|boot| {
-            let mut volume = boot.volume();
-            let folder = volume.open(SYSTEM_FOLDER, false);
+        let boot = mount(gpt::EFI_SYSTEM).filter(|boot| {
+            let mut volume = boot.lock();
+            let folder = volume.open(choice::FOLDERS[copy], false);
             folder.map(|node| volume.close(node)).is_ok()
         });
-        if let Some(data) = mount(gpt::LUXE_DATA, "", true) {
-            *MOUNTS.lock() = Mounts { data: Some(Arc::new(data)), system: boot.map(Arc::new) };
+        let part = |volume: &Arc<Mutex<AnyVolume>>, base, writable| {
+            Some(Arc::new(Mount { volume: volume.clone(), base, writable }))
+        };
+        let system = boot.as_ref().and_then(|boot| part(boot, choice::FOLDERS[copy], false));
+        let update = boot.as_ref().and_then(|boot| part(boot, choice::FOLDERS[1 - copy], true));
+        if let Some(data) = mount(gpt::LUXE_DATA) {
+            *MOUNTS.lock() = Mounts { data: part(&data, "", true), system, update };
             return Ok(());
         }
-        system = system.or(boot);
+        // Without a place for files, at least the programs work.
+        found_system |= system.is_some();
+        let mut mounts = MOUNTS.lock();
+        if mounts.system.is_none() {
+            mounts.system = system;
+        }
     }
-    let found_system = system.is_some();
-    MOUNTS.lock().system = system.map(Arc::new);
     Err(if found_system { "There is no partition for files" } else { "Luxe OS is on no disk" })
 }
 

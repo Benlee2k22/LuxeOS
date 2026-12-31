@@ -20,6 +20,9 @@ members = [
     "networking/protocol",
     "networking/stack",
     "networking/tls",
+    "packages/format",
+    "packages/logic",
+    "packages/programs",
     "scheduler",
     "scripts/xtask",
     "sdk",
@@ -36,7 +39,7 @@ members = [
 default-members = ["scripts/xtask"]
 
 [workspace.package]
-version = "0.0.9"
+version = "0.0.10"
 edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-only"
@@ -58,7 +61,10 @@ luxe-memory = { path = "memory" }
 luxe-network = { path = "networking/stack" }
 luxe-network-protocol = { path = "networking/protocol" }
 luxe-mouse = { path = "drivers/mouse" }
+luxe-package = { path = "packages/format", default-features = false }
+luxe-package-logic = { path = "packages/logic" }
 luxe-pictures = { path = "userspace/pictures" }
+luxe-programs = { path = "userspace/programs" }
 luxe-pci = { path = "drivers/pci" }
 luxe-scheduler = { path = "scheduler" }
 luxe-sdk = { path = "sdk" }
@@ -70,6 +76,9 @@ luxe-web = { path = "networking/client" }
 luxe-window = { path = "desktop/client" }
 luxe-window-manager = { path = "desktop/windows" }
 
+ed25519-dalek = { version = "3", default-features = false }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+sha2 = { version = "0.11", default-features = false }
 getrandom = { version = "0.4", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["custom-provider", "tls12"] }
 rustls-rustcrypto = { version = "=0.1.0-pre.0", default-features = false, features = [

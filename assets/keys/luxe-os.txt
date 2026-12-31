@@ -1,0 +1,2 @@
+Luxe OS trusts packages and updates that this key has signed.
+luxe-key 4a13f379acef2e572a751831f8a94f183e3e1f161263f3dc84c3a415e2735c3c

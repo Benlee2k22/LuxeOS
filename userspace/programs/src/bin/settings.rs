@@ -13,6 +13,7 @@ use alloc::vec::Vec;
 use luxe_network::settings::{Manual, parse_network, parse_servers};
 use luxe_network::zones::{self, ZONES, Zone};
 use luxe_network_protocol::parse_address;
+use luxe_programs::packages::{UPDATE_CHOICES, Updates};
 use luxe_programs::settings::{self, BIN, OWN_WALLPAPER, QUALITIES, Settings};
 use luxe_programs::{size, walk};
 use luxe_sdk::system::{Report, report};
@@ -43,6 +44,8 @@ enum Message {
     Router(String),
     Servers(String),
     UseNetwork,
+    Updates(usize),
+    OpenStore,
 }
 
 /// What is typed about the network, until somebody uses it.
@@ -85,11 +88,12 @@ impl Draft {
     }
 }
 
-const PAGES: [&str; 6] = ["Look", "Clock", "Network", "Person", "Storage", "About"];
+const PAGES: [&str; 7] = ["Look", "Clock", "Network", "Updates", "Person", "Storage", "About"];
 /// Places in that list.
 const NETWORK: usize = 2;
-const STORAGE: usize = 4;
-const ABOUT: usize = 5;
+const UPDATES: usize = 3;
+const STORAGE: usize = 5;
+const ABOUT: usize = 6;
 
 struct Page {
     page: usize,
@@ -108,6 +112,7 @@ struct Page {
     zone: &'static Zone,
     watcher: Option<Watcher>,
     status: Option<Status>,
+    updates: Updates,
 }
 
 /// Name and explanation on the left, a control on the right.
@@ -321,6 +326,39 @@ impl Page {
         };
     }
 
+    fn updates_page(&self) -> Vec<Element<Message>> {
+        let chosen = UPDATE_CHOICES.iter().position(|(choice, _)| *choice == self.updates);
+        let about = match self.updates {
+            Updates::Nothing => "Only looks when you open the Luxe Store",
+            Updates::Tell => "Looks once a day and tells you",
+            Updates::Security => "Installs what closes security holes, and tells about the rest",
+            Updates::Everything => "Installs everything that asks for no new rights",
+        };
+        let choice = Element::Choice {
+            options: UPDATE_CHOICES.iter().map(|(_, name)| (*name).into()).collect(),
+            chosen: chosen.unwrap_or(0),
+            message: Message::Updates,
+        };
+        vec![
+            card(
+                "On its own",
+                vec![
+                    text(about, TextStyle::Body),
+                    row(vec![choice]),
+                    text("Luxe OS never restarts on its own", TextStyle::Quiet),
+                ],
+            ),
+            card(
+                "Luxe Store",
+                vec![setting(
+                    "Look for updates now",
+                    "Also goes back to the version before",
+                    button("Open the store", Message::OpenStore),
+                )],
+            ),
+        ]
+    }
+
     fn person(&self) -> Vec<Element<Message>> {
         let field = Element::Field {
             text: self.settings.name.clone(),
@@ -411,7 +449,8 @@ impl App for Page {
             0 => self.look(),
             1 => self.clock(),
             NETWORK => self.connection(),
-            3 => self.person(),
+            UPDATES => self.updates_page(),
+            4 => self.person(),
             STORAGE => self.storage(),
             _ => self.about(),
         };
@@ -467,6 +506,15 @@ impl App for Page {
                 }
                 return;
             }
+            Message::Updates(index) => {
+                self.updates = UPDATE_CHOICES[index.min(UPDATE_CHOICES.len() - 1)].0;
+                self.problem = match self.updates.save() {
+                    Ok(()) => String::new(),
+                    Err(e) => format!("Cannot save the settings: {e}"),
+                };
+                return;
+            }
+            Message::OpenStore => return self.open = Some("store".into()),
             Message::ChoosePicture => return self.open = Some("photos".into()),
             Message::OpenBin => return self.open = Some(BIN.into()),
             Message::Wallpaper(index) => {
@@ -524,6 +572,7 @@ fn main() {
         zone: Zone::parse(&read_text(zones::PATH)),
         watcher: None,
         status: None,
+        updates: Updates::load(),
     };
     page.load();
     if let Err(e) = luxe_window::run(page, "settings", "Settings", (800, 520), (720, 400)) {

@@ -15,10 +15,10 @@
 | 10 | Blocks above one page can use 1 GB of kernel addresses at most. | Phase 14, if it ever matters |
 | 11 | All cores share one queue of threads and one lock. That is fine for some 16 cores, but not for very many. | Phase 14 |
 | 12 | Freeing kernel stacks and program memory interrupts all cores. With more virtual cores than real ones, this gets slow. | Phase 14 |
-| 13 | A power cut while files change can leave some disk space marked as used. No file is harmed. There is no repair tool yet that frees it. | Phase 12, with the disk tools of the installer |
+| 13 | A power cut while files change can leave some disk space marked as used. No file is harmed. On the boot partition, the next update of the system frees it. For your files, nothing does yet. | Phase 12, with the disk tools of the installer |
 | 14 | Only SATA, virtio and NVMe disks with sectors of 512 bytes work. No IDE, USB or CD drives. | Phase 11 |
 | 15 | Each disk handles one request at a time. | Phase 14 |
-| 16 | FAT32 has no permissions, so every program can change every file outside `/system`. Files are limited to 4 GB. | Own filesystem or permissions, to be decided with Phase 10 |
+| 16 | FAT32 has no permissions. The kernel keeps installed programs away from files that they may not use, but programs of the system may still change every file outside of `/system` and `/programs`. Files are limited to 4 GB. | Own filesystem, to be decided with Phase 12 |
 | 18 | Combined characters, emoji and scripts such as Arabic or Chinese are not shown. The fonts have Latin letters. | When the fonts exist |
 | 19 | When a program in the background writes while a command of several rows is being typed, the first rows of that command stay on the screen. | Later, terminal |
 | 20 | `search`, `count` and `write` read their whole input into memory, so 64 MB is the limit. | When it matters |
@@ -27,12 +27,12 @@
 | 23 | Everything is drawn by the processor. There is no graphics acceleration. | Phase 11 |
 | 33 | In VirtualBox, disks send no interrupts, because the PIIX3 chipset has no messages (MSI). The kernel looks every 60 µs instead. | Phase 11, interrupts over the I/O APIC |
 | 27 | The wallpaper comes from the owner's reference picture (1672 × 941), with everything on it removed. It is a little soft on large screens. The original artwork would be better. | When the owner has it |
-| 28 | The lock screen has no password, because there are no accounts. | Phase 10 |
+| 28 | The lock screen has no password, because there are no accounts. | Phase 12, the installer creates the first one |
 | 30 | Lines in the terminal window are always 88 characters long. | Later, terminal |
 | 31 | The logo key belongs to the host in most virtual machines. F10 and Ctrl+Escape open the Start menu as well. | None needed |
 | 32 | 3840 × 2160 is not tested, because the test machine offers no such mode. | When a machine does |
 | 24 | A desktop fits one screen, and its size cannot change while Luxe OS runs. | Phase 11 |
-| 26 | Any program can take over the network card or set the clock, and can offer the services "desktop" and "network" while nobody else does. | Phase 10, permissions |
+| 26 | Programs of the system can take over the network card, set the clock or offer the services "desktop" and "network". Installed programs cannot. | None needed as long as only the system comes with such programs |
 | 34 | Files can choose only one thing at a time. | Later |
 | 35 | Notes opens texts up to 2 MB, and only UTF-8. | When it matters |
 | 36 | Photos needs about four bytes of memory for every pixel, and a program may use 256 MB. Pictures above 24 million pixels are refused. Of animated pictures, only the first one shows. | When it matters |
@@ -46,12 +46,22 @@
 | 44 | Some of these libraries use code that a future version of Rust will refuse. Cargo says so at every build. | New versions of the libraries |
 | 45 | HTTPS needs a processor with random numbers (RDRAND, since about 2012). Without it, only HTTP works. | None planned |
 | 46 | The time from the internet does not go to the clock on the mainboard, so it is wrong again for a moment after a restart. | Phase 11 |
-| 47 | A download cannot go on after it was interrupted. | Phase 10 |
+| 47 | A download, a package or an update cannot go on in the middle after it was interrupted. It starts again. | Later |
+| 48 | There are no packages on the internet yet, only those on the disk. The default address answers with "no packages at this address yet". | When the owner publishes them |
+| 49 | An installed program can open a window under the name and icon of another program. | Phase 14, security review |
+| 50 | An installed program can ask the desktop to open a file or a program of the system for the person. It does not see the contents. | Phase 14, security review |
+| 51 | A right that is taken away counts from the next start of the program. | None needed |
+| 52 | Updates have no fixed time of day. The automatic look comes 90 seconds after the desktop opens and then once a day. | Later |
+| 53 | An update cannot replace the small program that chooses between the two copies of the system. | Phase 12 |
+| 54 | A new version that hangs instead of stopping with an error needs two restarts by hand before the old one comes back. | Phase 11, with a watchdog |
+| 55 | Packages are not split by processor, because there is only one kind so far. | With ARM64 |
 
 ## Fixed
 
 | Problem | Cause | Fix |
 |---|---|---|
+| Shutting down stopped with a kernel error, only during the work on 0.0.10 (found by the boot test) | A lock was still held while waiting for the disk | It is released first |
+| The boot test sometimes found an awake processor | It looked once and could hit a short moment of work | It looks up to ten times. A busy processor never sleeps |
 | New connections sometimes waited for up to two seconds (found in a recording of the traffic) | What arrived in the last step of a round was only noticed at the next regular look | The service goes on until nothing changes any more |
 | Downloads lost packets (found by measuring) | The queue of the network card was shorter than the window of a connection | 256 places instead of 64 |
 | Memory of a program stayed in use for good, very rarely (found when a test machine stood still for a moment) | A thread could end before it was added to the list of its program. The list then kept both alive | The list does not own threads any more. 50 of 50 starts with forced pauses are clean, before it was about 3 in 4 |

@@ -8,6 +8,8 @@ mod fonts;
 mod image;
 mod logo;
 mod network_test;
+mod package_test;
+mod packages;
 mod pictures;
 mod qemu;
 mod qmp;
@@ -26,7 +28,9 @@ Usage: cargo xtask <command>
   build       Build the bootable disk image, build/luxe-os.img
   virtualbox  Build a disk and machine for VirtualBox
   test        Boot automatically, check the results and save screenshots.
-              'test network' only tests the network
+              'test network' and 'test packages' only test that
+  packages    Make the packages and the system update in build/repository
+  key         Create the key that signs packages
   check       Run the unit tests and the linter
   fonts       Rebuild the bitmap fonts in assets/fonts
   logo        Rebuild the logo pictures from assets/logo/luxe-os.png
@@ -68,7 +72,13 @@ fn dispatch(arguments: &[String]) -> Result<()> {
             virtualbox::create(image::create(&contents(First::Desktop)?)?).map(|_| ())
         }
         "test" if rest == ["network"] => network_test::run(),
+        "test" if rest == ["packages"] => package_test::run(),
         "test" => boot_test::run(),
+        "packages" => {
+            build_image(&[], First::Desktop)?;
+            packages::publish()
+        }
+        "key" => packages::create_key(),
         "check" => check(),
         "fonts" => fonts::generate(),
         "logo" => logo::generate(),
@@ -105,12 +115,12 @@ fn cargo() -> Command {
     command
 }
 
-fn target_folder() -> PathBuf {
+pub fn target_folder() -> PathBuf {
     root().join(std::env::var_os("CARGO_TARGET_DIR").unwrap_or_else(|| "target".into()))
 }
 
 /// The programs that go on the disk image, from `userspace/programs`.
-const PROGRAMS: [&str; 38] = [
+const PROGRAMS: [&str; 40] = [
     "calculator",
     "check",
     "copy",
@@ -129,6 +139,7 @@ const PROGRAMS: [&str; 38] = [
     "list",
     "log",
     "lookup",
+    "luxe",
     "move",
     "network",
     "networking",
@@ -145,6 +156,7 @@ const PROGRAMS: [&str; 38] = [
     "shutdown",
     "sketch",
     "stop",
+    "store",
     "system",
     "tasks",
     "terminal",
@@ -152,8 +164,9 @@ const PROGRAMS: [&str; 38] = [
 ];
 
 /// Files next to the programs, and where they come from in `assets`.
-const OTHER_FILES: [(&str, &str); 9] = [
+const OTHER_FILES: [(&str, &str); 10] = [
     ("apps.txt", "apps.txt"),
+    ("keys/luxe-os.txt", "keys/luxe-os.txt"),
     ("fonts/Inter-Regular.ttf", "fonts/source/Inter-Regular.ttf"),
     ("fonts/Inter-Medium.ttf", "fonts/source/Inter-Medium.ttf"),
     ("fonts/Inter-SemiBold.ttf", "fonts/source/Inter-SemiBold.ttf"),
@@ -193,6 +206,8 @@ pub fn build_image(kernel_features: &[&str], first: First) -> Result<PathBuf> {
         "--release",
         "--package",
         "luxe-programs",
+        "--package",
+        "luxe-package-programs",
         "--target",
         "x86_64-unknown-none",
     ]))?;
@@ -221,13 +236,17 @@ pub fn build_image(kernel_features: &[&str], first: First) -> Result<PathBuf> {
         .join("-");
     let path = output()?.join(format!("{name}.img"));
     image::save(&image::create(&contents)?, &path)?;
-    let programs: usize = contents.programs.iter().map(|(_, program)| program.len()).sum();
+    let size = |start: &str| {
+        let files = contents.files.iter().filter(|(path, _)| path.starts_with(start));
+        files.map(|(_, file)| file.len()).sum::<usize>().div_ceil(1024)
+    };
     println!(
-        "Created {} (bootloader {} KiB, kernel {} KiB, programs {} KiB)",
+        "Created {} (system {} KiB: kernel {}, programs {}, packages {})",
         path.display(),
-        contents.bootloader.len().div_ceil(1024),
-        contents.kernel.len().div_ceil(1024),
-        programs.div_ceil(1024)
+        size(""),
+        size("kernel.elf"),
+        size("programs/"),
+        size("packages/")
     );
     Ok(path)
 }
@@ -235,15 +254,18 @@ pub fn build_image(kernel_features: &[&str], first: First) -> Result<PathBuf> {
 /// Collects what was built last.
 pub fn contents(first: First) -> Result<image::Contents> {
     let folder = target_folder().join("x86_64-unknown-none/release");
-    let programs = PROGRAMS
-        .iter()
-        .map(|&name| Ok((name, std::fs::read(folder.join(name))?)))
-        .collect::<Result<Vec<_>>>()?;
+    let boot = target_folder().join("x86_64-unknown-uefi/release");
+    let mut files = vec![
+        ("boot.efi".into(), std::fs::read(boot.join("luxe-boot.efi"))?),
+        ("kernel.elf".into(), std::fs::read(folder.join("luxe-kernel"))?),
+    ];
+    for name in PROGRAMS {
+        files.push((format!("programs/{name}"), std::fs::read(folder.join(name))?));
+    }
     let assets = root().join("assets");
-    let mut others = OTHER_FILES
-        .iter()
-        .map(|&(name, source)| Ok((name.to_string(), std::fs::read(assets.join(source))?)))
-        .collect::<Result<Vec<_>>>()?;
+    for (name, source) in OTHER_FILES {
+        files.push((name.into(), std::fs::read(assets.join(source))?));
+    }
     for folder in PICTURES {
         let mut paths = std::fs::read_dir(assets.join(folder))?
             .map(|entry| Ok(entry?.path()))
@@ -252,21 +274,17 @@ pub fn contents(first: First) -> Result<image::Contents> {
         paths.sort();
         for path in paths {
             let name = path.file_stem().unwrap_or_default().to_string_lossy();
-            others.push((format!("{folder}/{name}.qoi"), pictures::convert(&path)?));
+            files.push((format!("{folder}/{name}.qoi"), pictures::convert(&path)?));
         }
+    }
+    for (name, file) in packages::on_the_disk()? {
+        files.push((format!("packages/{name}"), file));
     }
     if first == First::Desktop {
         // The shell looks for this file.
-        others.push(("start-desktop".into(), b"The desktop opens when Luxe OS starts.\n".to_vec()));
+        files.push(("start-desktop".into(), b"The desktop opens when Luxe OS starts.\n".to_vec()));
     }
-    Ok(image::Contents {
-        bootloader: std::fs::read(
-            target_folder().join("x86_64-unknown-uefi/release/luxe-boot.efi"),
-        )?,
-        kernel: std::fs::read(folder.join("luxe-kernel"))?,
-        programs,
-        others,
-    })
+    Ok(image::Contents { chooser: std::fs::read(boot.join("luxe-choose.efi"))?, files })
 }
 
 fn check() -> Result<()> {
@@ -285,6 +303,8 @@ fn check() -> Result<()> {
         "luxe-mouse",
         "luxe-network",
         "luxe-network-protocol",
+        "luxe-package",
+        "luxe-package-logic",
         "luxe-pci",
         "luxe-pictures",
         "luxe-scheduler",
@@ -300,6 +320,7 @@ fn check() -> Result<()> {
         ("luxe-boot", "x86_64-unknown-uefi"),
         ("luxe-kernel", "x86_64-unknown-none"),
         ("luxe-programs", "x86_64-unknown-none"),
+        ("luxe-package-programs", "x86_64-unknown-none"),
     ] {
         execute(cargo().args([
             "clippy",

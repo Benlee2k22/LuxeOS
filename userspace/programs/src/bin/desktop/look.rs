@@ -1,13 +1,12 @@
 //! Sizes and pictures of the desktop.
 
 use alloc::collections::BTreeMap;
-use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
 use luxe_graphics::{Backdrop, Bitmap, Rect, Surface, palette};
-use luxe_programs::settings::{OWN_WALLPAPER, Quality};
+use luxe_programs::settings::{OWN_WALLPAPER, Quality, icon_path};
 use luxe_sdk::files;
 use luxe_ui::design::BLUR;
 
@@ -97,7 +96,7 @@ impl Icons {
         let key = (String::from(name), size);
         if !self.ready.contains_key(&key) {
             let original = self.originals.entry(name.into()).or_insert_with(|| {
-                let file = files::read(&format!("/system/icons/{name}.qoi")).unwrap_or_default();
+                let file = files::read(&icon_path(name)).unwrap_or_default();
                 Bitmap::decode(&file).unwrap_or_default()
             });
             let new =

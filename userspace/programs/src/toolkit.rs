@@ -1,7 +1,6 @@
 //! Things that programs with their own drawing share: icons, buttons, menus and
 //! dialogs. The desktop service decides about windows, this is only their inside.
 
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -13,17 +12,38 @@ use luxe_ui::editing::{Cursor, Edited};
 use luxe_ui::{Fonts, Weight};
 use luxe_window::{Action, load_fonts};
 
+use crate::settings::icon_path;
+
 /// Fonts and icons, together with the scale of the window.
 pub struct Kit {
     pub fonts: Fonts,
     icons: Vec<(String, i32, Bitmap)>,
+    /// Icons that are in no file.
+    pictures: Vec<(String, Bitmap)>,
     pub scale: i32,
     shadow: Option<(i32, Shadow)>,
 }
 
 impl Kit {
     pub fn new() -> Result<Self, Error> {
-        Ok(Self { fonts: load_fonts()?, icons: Vec::new(), scale: 1, shadow: None })
+        Ok(Self {
+            fonts: load_fonts()?,
+            icons: Vec::new(),
+            pictures: Vec::new(),
+            scale: 1,
+            shadow: None,
+        })
+    }
+
+    /// Adds an icon under a name, or replaces it.
+    pub fn add_picture(&mut self, name: &str, picture: Bitmap) {
+        self.pictures.retain(|(other, _)| other != name);
+        self.icons.retain(|(other, ..)| other != name);
+        self.pictures.push((name.into(), picture));
+    }
+
+    pub fn has_picture(&self, name: &str) -> bool {
+        self.pictures.iter().any(|(other, _)| other == name)
     }
 
     /// Draws an icon in the middle of an area.
@@ -31,9 +51,17 @@ impl Kit {
         let size = size * self.scale;
         let known = self.icons.iter().position(|(n, there, _)| n == name && *there == size);
         let index = known.unwrap_or_else(|| {
-            let file = files::read(&format!("/system/icons/{name}.qoi")).unwrap_or_default();
-            let picture = Bitmap::decode(&file).unwrap_or_default();
-            let picture = if picture.width > 0 { picture.scaled(size, size) } else { picture };
+            let file;
+            let picture = match self.pictures.iter().find(|(other, _)| other == name) {
+                Some((_, picture)) => picture,
+                None => {
+                    let data = files::read(&icon_path(name)).unwrap_or_default();
+                    file = Bitmap::decode(&data).unwrap_or_default();
+                    &file
+                }
+            };
+            let picture =
+                if picture.width > 0 { picture.scaled(size, size) } else { Bitmap::default() };
             self.icons.push((name.into(), size, picture));
             self.icons.len() - 1
         });

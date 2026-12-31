@@ -17,6 +17,8 @@ pub struct Answer {
     pub location: Option<String>,
     /// Bytes of the contents, if the server knows.
     pub length: Option<u64>,
+    /// Where the contents start, if they are only a part of the file.
+    pub start: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,7 +154,7 @@ impl Answer {
         let code = words.next().and_then(|code| code.parse().ok()).filter(|_| is_http);
         let code = code.filter(|code| (100..600).contains(code));
         let code = code.ok_or(Problem::BadAnswer("something that is not a web page"))?;
-        let mut answer = Self { code, location: None, length: None };
+        let mut answer = Self { code, location: None, length: None, start: None };
         let mut has_pieces = false;
         let mut total = first.len();
         loop {
@@ -175,6 +177,11 @@ impl Answer {
                         return Err(Problem::BadAnswer("an unclear length"));
                     }
                     answer.length = length;
+                }
+                "content-range" => {
+                    // For example `bytes 100-199/5000`.
+                    let start = value.strip_prefix("bytes ").and_then(|v| v.split('-').next());
+                    answer.start = start.and_then(|start| start.parse().ok());
                 }
                 "transfer-encoding" => match value.to_ascii_lowercase().as_str() {
                     "chunked" => has_pieces = true,

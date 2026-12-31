@@ -84,3 +84,49 @@ pub fn restart() -> Error {
 fn power(what: u64) -> Error {
     harmless(abi::POWER, [what, 0, 0, 0]).err().unwrap_or(Error::UnknownCall)
 }
+
+/// The copy of Luxe OS that is not running.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Other {
+    /// Empty or half written.
+    Unfinished,
+    Ready,
+    /// Starts next.
+    Next,
+    /// Was chosen and did not start.
+    Failed,
+}
+
+/// Something to do with the two copies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Copies {
+    Look,
+    /// The running copy works.
+    Keep,
+    /// The other one is about to change.
+    Change,
+    /// The other one starts next.
+    Next,
+    /// It does not.
+    Stay,
+}
+
+/// Returns the state of the other copy and whether the running one is new and
+/// not kept yet, both from before the call.
+pub fn copies(action: Copies) -> Result<(Other, bool), Error> {
+    let action = match action {
+        Copies::Look => abi::COPIES_LOOK,
+        Copies::Keep => abi::COPIES_KEEP,
+        Copies::Change => abi::COPIES_CHANGE,
+        Copies::Next => abi::COPIES_NEXT,
+        Copies::Stay => abi::COPIES_STAY,
+    };
+    let state = harmless(abi::COPIES, [action, 0, 0, 0])?;
+    let other = match state & !abi::ON_TRIAL {
+        abi::OTHER_READY => Other::Ready,
+        abi::OTHER_NEXT => Other::Next,
+        abi::OTHER_FAILED => Other::Failed,
+        _ => Other::Unfinished,
+    };
+    Ok((other, state & abi::ON_TRIAL != 0))
+}

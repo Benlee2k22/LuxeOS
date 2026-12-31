@@ -1,0 +1,7 @@
+name: english-words
+version: 1.0.0
+kind: data
+title: English words
+summary: A list of common English words for games and tools
+about: Every line of words.txt holds one word in small letters. British spelling.
+news: The first version

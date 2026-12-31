@@ -160,6 +160,33 @@ pub const RANDOM: u64 = 42;
 /// Sets the clock until the next start. Values: the seconds that `DATE` returns.
 pub const SET_DATE: u64 = 43;
 
+/// Asks about the two copies of the system or chooses between them. Values: a
+/// `COPIES_` number. Returns the state of the other copy before the call, an
+/// `OTHER_` number, plus `ON_TRIAL` if the running copy was new and not kept yet.
+pub const COPIES: u64 = 44;
+
+/// Returns the number of a program that was started. Values: handle.
+pub const NUMBER: u64 = 45;
+
+/// Only ask.
+pub const COPIES_LOOK: u64 = 0;
+/// The running copy works. It starts normally from now on. Also says that a
+/// failure of the other copy was noticed.
+pub const COPIES_KEEP: u64 = 1;
+/// The other copy, `/update`, is about to change and must not start.
+pub const COPIES_CHANGE: u64 = 2;
+/// The other copy is complete. It starts the next time the computer does.
+pub const COPIES_NEXT: u64 = 3;
+/// The other copy does not start next after all.
+pub const COPIES_STAY: u64 = 4;
+
+pub const OTHER_UNFINISHED: u64 = 0;
+pub const OTHER_READY: u64 = 1;
+pub const OTHER_NEXT: u64 = 2;
+/// It was chosen, but did not start.
+pub const OTHER_FAILED: u64 = 3;
+pub const ON_TRIAL: u64 = 256;
+
 /// Most bytes in an Ethernet frame, without its checksum.
 pub const LONGEST_FRAME: usize = 1514;
 pub const MOST_RANDOM: usize = 256;
@@ -257,10 +284,12 @@ pub enum Error {
     TooManyPrograms = -18,
     /// Nothing has arrived yet, or the other side has too much to do.
     NotReady = -19,
+    /// An installed program has no right to do this.
+    NotAllowed = -20,
 }
 
 impl Error {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::UnknownCall,
         Self::BadAddress,
         Self::BadValue,
@@ -280,6 +309,7 @@ impl Error {
         Self::NotAProgram,
         Self::TooManyPrograms,
         Self::NotReady,
+        Self::NotAllowed,
     ];
 
     pub fn from_result(result: i64) -> Result<u64, Error> {
@@ -313,6 +343,7 @@ impl core::fmt::Display for Error {
             Self::NotAProgram => "it is not a program",
             Self::TooManyPrograms => "too many programs are running",
             Self::NotReady => "it is not ready",
+            Self::NotAllowed => "the program has no right to do this",
         })
     }
 }

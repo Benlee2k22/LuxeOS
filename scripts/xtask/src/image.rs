@@ -1,11 +1,16 @@
 //! Creates the disk of Luxe OS: a GPT with a boot partition and one for files.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use luxe_block::{BlockDevice, Partition, SECTOR, gpt};
+use luxe_boot_protocol::choice::{self, Choice};
 use luxe_fat32::{FormatOptions, Volume};
 
+use luxe_package::INFO;
+
 use crate::Result;
+use crate::packages;
 use crate::sparse::SparseDisk;
 
 const MB: u64 = 1024 * 1024 / SECTOR as u64;
@@ -24,12 +29,25 @@ const DATA_ID: [u8; 16] = *b"LUXE-OS\x40\x80DEVDATA";
 
 /// Everything that goes on the boot partition.
 pub struct Contents {
-    pub bootloader: Vec<u8>,
-    pub kernel: Vec<u8>,
-    /// Names and contents.
-    pub programs: Vec<(&'static str, Vec<u8>)>,
-    /// Other files of the system, with their folder.
-    pub others: Vec<(String, Vec<u8>)>,
+    /// Starts one of the two copies of the system.
+    pub chooser: Vec<u8>,
+    /// One copy of the system: paths and contents.
+    pub files: Vec<(String, Vec<u8>)>,
+}
+
+impl Contents {
+    /// Puts something else in the place of a file.
+    pub fn replace(&mut self, path: &str, new: Vec<u8>) {
+        self.files.retain(|(name, _)| name != path);
+        self.files.push((path.into(), new));
+    }
+}
+
+/// The folders above some files, each before those inside it.
+fn folders(files: &[(String, Vec<u8>)]) -> BTreeSet<&str> {
+    let parts =
+        files.iter().flat_map(|(path, _)| path.match_indices('/').map(|(at, _)| &path[..at]));
+    parts.collect()
 }
 
 pub fn create(contents: &Contents) -> Result<SparseDisk> {
@@ -48,19 +66,26 @@ pub fn create(contents: &Contents) -> Result<SparseDisk> {
     gpt::write(&mut disk, DISK_ID, &entries).map_err(|e| format!("partition table: {e:?}"))?;
 
     let mut boot = format(&mut disk, &entries[0], "LUXE BOOT", 1)?;
-    for folder in
-        ["EFI", "EFI/BOOT", "luxe", "luxe/fonts", "luxe/icons", "luxe/wallpapers", "luxe/programs"]
+    // The second copy is empty until the first update.
+    let copy = choice::FOLDERS[0];
+    let inside = folders(&contents.files).into_iter().map(|folder| format!("{copy}/{folder}"));
+    for folder in ["EFI", "EFI/BOOT", "luxe"]
+        .iter()
+        .chain(&choice::FOLDERS)
+        .map(|f| f.to_string())
+        .chain(inside)
     {
-        boot.create_folder(folder).map_err(|e| format!("{folder}: {e:?}"))?;
+        boot.create_folder(&folder).map_err(|e| format!("{folder}: {e:?}"))?;
     }
-    write(&mut boot, "EFI/BOOT/BOOTX64.EFI", &contents.bootloader)?;
-    write(&mut boot, "luxe/kernel.elf", &contents.kernel)?;
-    for (name, program) in &contents.programs {
-        write(&mut boot, &format!("luxe/programs/{name}"), program)?;
+    write(&mut boot, "EFI/BOOT/BOOTX64.EFI", &contents.chooser)?;
+    for (place, number) in choice::FILES.into_iter().zip([1, 0]) {
+        write(&mut boot, place, &Choice { number, ..Choice::default() }.write())?;
     }
-    for (name, file) in &contents.others {
-        write(&mut boot, &format!("luxe/{name}"), file)?;
+    for (path, file) in &contents.files {
+        write(&mut boot, &format!("{copy}/{path}"), file)?;
     }
+    let description = packages::describe_system(&contents.files)?;
+    write(&mut boot, &format!("{copy}/{INFO}"), description.as_bytes())?;
     boot.flush().map_err(|e| format!("boot partition: {e:?}"))?;
     format(&mut disk, &entries[1], "LUXE FILES", 8)?;
     Ok(disk)
@@ -150,10 +175,8 @@ mod tests {
     #[test]
     fn files_move_to_a_new_disk() {
         let contents = Contents {
-            bootloader: vec![1; 700],
-            kernel: vec![2; 9000],
-            programs: vec![],
-            others: vec![],
+            chooser: vec![1; 700],
+            files: vec![("kernel.elf".into(), vec![2; 9000]), ("a/b/c".into(), vec![3; 10])],
         };
         let mut old = create(&contents).unwrap();
         let entry = data_partition(&mut old).unwrap().unwrap();

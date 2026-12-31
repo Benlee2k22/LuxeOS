@@ -80,7 +80,7 @@ const PLACES: [(&str, &str, &str); 6] = [
 ];
 
 /// Folders that have to stay where they are.
-const NEEDED: [&str; 4] = ["/system", "/settings", "/temporary", BIN];
+const NEEDED: [&str; 5] = ["/system", "/programs", "/settings", "/temporary", BIN];
 
 struct App {
     kit: Kit,

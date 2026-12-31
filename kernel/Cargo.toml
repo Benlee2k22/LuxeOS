@@ -36,6 +36,7 @@ luxe-graphics.workspace = true
 luxe-keyboard.workspace = true
 luxe-memory.workspace = true
 luxe-mouse.workspace = true
+luxe-package.workspace = true
 luxe-pci.workspace = true
 luxe-scheduler.workspace = true
 luxe-terminal.workspace = true

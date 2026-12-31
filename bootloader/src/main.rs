@@ -25,6 +25,7 @@ use luxe_boot_protocol::{
 use uefi::boot::{self, AllocateType};
 use uefi::mem::memory_map::{MemoryMap, MemoryType};
 use uefi::prelude::*;
+use uefi::proto::loaded_image::LoadedImage;
 use uefi::table::cfg::ConfigTableEntry;
 use uefi::{CStr16, cstr16, println, system};
 
@@ -47,15 +48,17 @@ fn main() -> Status {
     let start = handoff::time_stamp();
     let Err(message) = start_kernel(start);
     println!("\r\nLuxe OS could not start.\r\n{message}\r\n");
-    println!("Returning to the firmware in 15 seconds.");
-    boot::stall(Duration::from_secs(15));
+    // The chooser goes on from here, or the firmware.
+    boot::stall(Duration::from_secs(5));
     Status::LOAD_ERROR
 }
 
 fn start_kernel(loader_start_tsc: u64) -> Result<core::convert::Infallible> {
     handoff::check_processor()?;
 
-    let file = read_file(cstr16!("\\luxe\\kernel.elf"))?;
+    let copy = which_copy();
+    let path = [cstr16!("\\luxe\\a\\kernel.elf"), cstr16!("\\luxe\\b\\kernel.elf")][copy];
+    let file = read_file(path)?;
     let elf = Elf::parse(&file).map_err(|e| format!("The kernel file is damaged ({e:?})."))?;
     if elf.start != KERNEL_BASE {
         return Err(format!("The kernel is linked at {:#x}, not {KERNEL_BASE:#x}.", elf.start));
@@ -94,6 +97,7 @@ fn start_kernel(loader_start_tsc: u64) -> Result<core::convert::Infallible> {
         uefi_minor: uefi.minor(),
         firmware_revision: system::firmware_revision(),
         firmware_vendor: firmware_vendor(),
+        copy: copy as u32,
     };
     let entry = elf.entry;
     drop(file);
@@ -130,6 +134,18 @@ fn start_kernel(loader_start_tsc: u64) -> Result<core::convert::Infallible> {
     // address, the kernel image, the stack and the boot information, and
     // `check_processor` confirmed the required CPU features.
     unsafe { handoff::enter_kernel(space.root(), entry, DIRECT_MAP_BASE + info_phys) }
+}
+
+/// The chooser says which copy of the system this is. Each copy has its own
+/// bootloader, so that an update can replace that as well.
+fn which_copy() -> usize {
+    let Ok(image) = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle()) else {
+        return 0;
+    };
+    match image.load_options_as_bytes() {
+        Some(b"b") => 1,
+        _ => 0,
+    }
 }
 
 fn read_file(path: &CStr16) -> Result<Vec<u8>> {

@@ -238,6 +238,43 @@ impl<D: BlockDevice> Volume<D> {
         Ok(())
     }
 
+    /// Frees clusters that belong to no file, which a power cut can leave
+    /// behind. Returns how many there were. Changes nothing if the volume has
+    /// other damage.
+    pub fn free_lost(&mut self) -> Result<u32> {
+        let mut used = vec![false; (ROOT_CLUSTER + self.clusters) as usize];
+        // An open file may have clusters that its folder does not know yet.
+        let mut chains: Vec<u32> = self.open.values().map(|node| node.first).collect();
+        let mut folders = vec![ROOT_CLUSTER];
+        let mut part = TablePart::new();
+        while let Some(folder) = folders.pop() {
+            chains.push(folder);
+            self.for_entries(folder, |entry| {
+                if entry.folder { &mut folders } else { &mut chains }.push(entry.first);
+                ControlFlow::<()>::Continue(())
+            })?;
+            for first in chains.drain(..).filter(|&first| first != 0) {
+                let mut next = Some(first);
+                while let Some(cluster) = next.filter(|&cluster| !used[cluster as usize]) {
+                    next = self.next_in(&mut part, cluster)?;
+                    used[cluster as usize] = true;
+                }
+            }
+            // A folder that contains itself would never end.
+            folders.retain(|&folder| self.is_cluster(folder) && !used[folder as usize]);
+        }
+        let mut lost = 0;
+        for cluster in ROOT_CLUSTER..ROOT_CLUSTER + self.clusters {
+            if !used[cluster as usize] && self.table_entry(&mut part, cluster)? != 0 {
+                self.set_table_entry(&mut part, cluster, 0)?;
+                lost += 1;
+            }
+        }
+        self.store_part(&mut part)?;
+        self.free += lost;
+        Ok(lost)
+    }
+
     /// Returns an entry of the table.
     fn table_entry(&mut self, part: &mut TablePart, cluster: u32) -> Result<u32> {
         let at = self.load_part(part, cluster)?;
@@ -352,6 +389,11 @@ impl<D: BlockDevice> Volume<D> {
         self.free -= count;
         self.next_free = number + 1;
         Ok(chain[0])
+    }
+
+    #[cfg(test)]
+    pub(crate) fn allocate_for_test(&mut self, count: u32) -> u32 {
+        self.allocate(count).unwrap()
     }
 
     /// Frees a chain, starting with `cluster`. 0 means an empty chain.

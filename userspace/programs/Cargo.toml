@@ -17,6 +17,7 @@ luxe-calculator.workspace = true
 luxe-network.workspace = true
 luxe-network-protocol.workspace = true
 luxe-web.workspace = true
+luxe-package = { workspace = true, features = ["files"] }
 luxe-pictures.workspace = true
 luxe-terminal.workspace = true
 luxe-ui.workspace = true

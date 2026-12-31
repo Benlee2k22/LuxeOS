@@ -5,6 +5,7 @@
 //! structure.
 #![cfg_attr(not(test), no_std)]
 
+pub mod choice;
 pub mod elf;
 pub mod memory;
 
@@ -13,7 +14,7 @@ pub use memory::{MemoryKind, MemoryRegion, MemorySummary};
 /// Identifies a valid [`BootInfo`]: "LUXEBOOT" in ASCII.
 pub const BOOT_MAGIC: u64 = u64::from_be_bytes(*b"LUXEBOOT");
 /// Increase whenever the layout of [`BootInfo`] changes.
-pub const PROTOCOL_VERSION: u32 = 3;
+pub const PROTOCOL_VERSION: u32 = 4;
 
 pub const PAGE_SIZE: u64 = 4096;
 pub const LARGE_PAGE_SIZE: u64 = 2 * 1024 * 1024;
@@ -93,6 +94,8 @@ pub struct BootInfo {
     pub firmware_revision: u32,
     /// ASCII, padded with zeros.
     pub firmware_vendor: [u8; 64],
+    /// The copy of the system that starts, see [`choice::FOLDERS`].
+    pub copy: u32,
 }
 
 impl BootInfo {

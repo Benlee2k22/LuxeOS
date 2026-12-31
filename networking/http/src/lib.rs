@@ -49,12 +49,16 @@ impl<P: fmt::Display> fmt::Display for Problem<P> {
 }
 
 /// Writes the request for a page. The server learns nothing but the address and
-/// that this is Luxe OS.
-pub fn request(url: &Url) -> String {
+/// that this is Luxe OS. `part` asks for some bytes only, from the first to the
+/// one after the last.
+pub fn request(url: &Url, part: Option<(u64, u64)>) -> String {
+    let part = part.filter(|(from, to)| from < to);
+    let range = part.map(|(from, to)| alloc::format!("Range: bytes={from}-{}\r\n", to - 1));
     alloc::format!(
         "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: LuxeOS\r\nAccept: */*\r\n\
-         Accept-Encoding: identity\r\nConnection: close\r\n\r\n",
+         Accept-Encoding: identity\r\n{}Connection: close\r\n\r\n",
         url.path,
-        url.authority()
+        url.authority(),
+        range.unwrap_or_default()
     )
 }

@@ -1,0 +1,11 @@
+name: read-page
+version: 1.0.0
+kind: program
+title: Read page
+summary: Shows the text of a web page in the terminal
+about: For example: read-page example.com, or read-page example.com | search domain
+about: There are no pictures and no scripts, only the text.
+command: read-page
+needs: luxe-os 0.0.10
+may: network
+news: The first version

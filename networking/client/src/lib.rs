@@ -16,7 +16,7 @@ use luxe_network_protocol::{Address, Event, LONGEST_PIECE, Request, SERVICE, WIN
 use luxe_sdk::messages::{Channel, Source, wait_any};
 use luxe_sdk::{Error, sleep};
 
-pub use download::{Download, Failure, get};
+pub use download::{Download, Failure, get, get_part};
 pub use luxe_http::Url;
 pub use luxe_network_protocol::{Problem, Shown, Status};
 

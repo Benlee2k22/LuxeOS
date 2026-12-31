@@ -46,6 +46,11 @@ impl Program {
         &self.0
     }
 
+    /// The number that [`stop`] needs.
+    pub fn number(&self) -> Result<u64, Error> {
+        harmless(abi::NUMBER, [self.0.number(), 0, 0, 0])
+    }
+
     pub fn is_over(&self) -> bool {
         crate::messages::is_ready(self)
     }

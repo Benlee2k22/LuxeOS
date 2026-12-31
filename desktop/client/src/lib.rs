@@ -122,6 +122,11 @@ impl Window {
         }
     }
 
+    /// Sleeps until there is an event.
+    pub fn wait(&self) -> Result<(), Error> {
+        wait_any(&[&self.channel], None)
+    }
+
     /// Sleeps until there is an event or `source` has something.
     pub fn wait_with(&self, source: &dyn Source) -> Result<(), Error> {
         wait_any(&[&self.channel, source], None)

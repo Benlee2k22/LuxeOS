@@ -1,0 +1,10 @@
+name: clock
+version: 1.0.0
+kind: program
+title: Clock
+summary: A stopwatch with laps, and a timer
+about: The stopwatch counts hundredths of a second and keeps your laps. The timer counts down from any time up to ten hours.
+about: Space starts and stops. There is no sound yet, so the timer shows its end in the window.
+app: clock
+needs: luxe-os 0.0.10
+news: The first version

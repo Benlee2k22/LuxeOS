@@ -269,3 +269,27 @@ fn damaged_volumes_give_errors_not_crashes() {
         result
     }
 }
+
+#[test]
+fn lost_clusters_come_back() {
+    let mut v = new_volume();
+    v.create_folder("/A").unwrap();
+    v.create_folder("/A/B").unwrap();
+    let data: Vec<u8> = (0..60_000u32).map(|n| (n >> 3) as u8).collect();
+    write_file(&mut v, "/A/B/kept", &data).unwrap();
+    write_file(&mut v, "/empty", b"").unwrap();
+    let open = v.open("/open", true).unwrap();
+    v.write(open, 0, &data[..5000]).unwrap();
+    assert_eq!(v.free_lost(), Ok(0));
+    let free = v.free_bytes();
+    // As if the computer had lost power before the file got its name.
+    let lost = v.allocate_for_test(9);
+    assert!(lost != 0 && v.free_bytes() < free);
+    assert_eq!(v.free_lost(), Ok(9));
+    assert_eq!((v.free_bytes(), v.free_lost()), (free, Ok(0)));
+    assert_eq!(read_file(&mut v, "/A/B/kept").unwrap(), data);
+    v.close(open);
+    assert_eq!(read_file(&mut v, "/open").unwrap(), data[..5000]);
+    v.flush().unwrap();
+    check_with_fsck(v, "lost");
+}

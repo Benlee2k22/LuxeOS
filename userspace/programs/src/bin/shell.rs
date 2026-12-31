@@ -9,12 +9,15 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt::Write;
 
+use luxe_programs::packages;
 use luxe_sdk::files::{self, File, Handle};
 use luxe_sdk::messages::wait_any;
 use luxe_sdk::programs::{Ending, Program, stop};
 use luxe_sdk::streams::{ERRORS, INPUT, OUTPUT, Stream, Writer, pipe};
-use luxe_sdk::system::{ConsoleMode, Report, console_size, report, set_console_mode};
-use luxe_sdk::{Error, abi, arguments, complain, exit, print};
+use luxe_sdk::system::{
+    ConsoleMode, Copies, Other, Report, console_size, report, set_console_mode,
+};
+use luxe_sdk::{Error, abi, arguments, complain, exit, print, system};
 use luxe_shell::{Action, COMMANDS, Editor, Group, Job, KeyDecoder, Stage};
 
 luxe_sdk::program!(main);
@@ -39,6 +42,9 @@ fn main() {
         start_desktop();
     }
     welcome();
+    if window.is_none() && files::info("/system/start-desktop").is_err() {
+        keep_version();
+    }
     let mut shell = Shell { window, editor: Editor::default(), keys: KeyDecoder::default() };
     let history = files::read(HISTORY).unwrap_or_default();
     String::from_utf8_lossy(&history).lines().for_each(|line| _ = shell.editor.remember(line));
@@ -66,6 +72,19 @@ fn main() {
             Ok(jobs) => jobs.into_iter().for_each(|job| shell.run(job)),
             Err(problem) => complain!("{problem}"),
         }
+    }
+}
+
+/// Says that this version of Luxe OS works, because one can type now. If there
+/// should be a desktop, only that can say so.
+fn keep_version() {
+    let version = packages::system_version();
+    match system::copies(Copies::Keep) {
+        Ok((_, true)) => print!("This is the first start of Luxe OS {version}"),
+        Ok((Other::Failed, _)) => {
+            print!("The new version did not start. Luxe OS {version} runs as before");
+        }
+        _ => {}
     }
 }
 
@@ -161,12 +180,9 @@ impl Shell {
         };
         let fits = |name: &str| name.to_lowercase().starts_with(&part.to_lowercase());
         let mut found: Vec<String> = if is_command && folder.is_empty() {
-            COMMANDS
-                .iter()
-                .map(|c| c.name)
-                .filter(|name| fits(name))
-                .map(|n| format!("{n} "))
-                .collect()
+            let installed = packages::commands();
+            let names = COMMANDS.iter().map(|c| c.name).chain(installed.iter().map(String::as_str));
+            names.filter(|name| fits(name)).map(|name| format!("{name} ")).collect()
         } else {
             let items = files::list(folder).unwrap_or_default();
             let name = |(name, info): (String, abi::Info)| {
@@ -278,7 +294,12 @@ fn find_program(name: &str) -> String {
         return name.into();
     }
     let name = luxe_shell::find(name).map_or(name, |command| command.name);
-    format!("{PROGRAMS}/{name}")
+    let path = format!("{PROGRAMS}/{name}");
+    if files::info(&path).is_ok() {
+        return path;
+    }
+    // Perhaps one from the Luxe Store.
+    packages::find_program(name).unwrap_or(path)
 }
 
 /// Replaces patterns such as `*.txt` by the names that fit.

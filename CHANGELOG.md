@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.0.10 (31 December 2026)
+
+- Luxe Store: find, install, open, update and remove programs
+- The command `luxe` does the same in the terminal
+- Packages are signed. What nobody trusted has signed, or what arrives damaged, is
+  not installed
+- Installing happens completely or not at all, also in a power cut, and `luxe undo`
+  goes back
+- Installed programs may only do what they ask for and you allow: the network, your
+  files, or neither
+- The first packages: Mines, Letters, Clock, Read page and a list of English words
+- Luxe OS updates itself into a second copy. If the new version does not start, the old
+  one does. You can also go back by hand
+- Updates only fetch files that have changed
+- Settings decides whether Luxe OS looks for updates on its own. It never restarts
+- The list of all programs in the Start menu scrolls
+- Fixed: space that a power cut had left marked as used on the boot partition is freed
+  before every update of the system
+
 ## 0.0.9 (31 December 2026)
 
 - Network: drivers for virtio and Intel cards, addresses from the router, names, TCP

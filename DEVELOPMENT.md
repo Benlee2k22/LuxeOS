@@ -19,6 +19,8 @@ No nightly compiler is needed.
 | `cargo xtask build` | Creates `build/luxe-os.img` |
 | `cargo xtask virtualbox` | Creates a disk and machine in `build/virtualbox/`. Keeps the files saved on an older disk there. Open `luxe-os.vbox` to use it |
 | `cargo xtask test` | Boots several virtual machines and checks each one |
+| `cargo xtask packages` | Makes all packages and the update of the system in `build/repository/` |
+| `cargo xtask key` | Creates the key that signs packages, if there is none |
 | `cargo xtask check` | Unit tests and linter, warnings are errors |
 | `cargo xtask logo` | Makes the logo pictures again after the artwork changed |
 | `cargo xtask fonts` | Renders the fonts again after a change |
@@ -49,7 +51,13 @@ picture of the screen, copies and deletes folders in Files, and then looks for a
 it in the terminal. The last ones use the network with three cards: they fetch files
 from small servers on this computer, plain and encrypted, refuse an unknown
 certificate, and stop the network service to see it come back. OpenSSL has to be
-installed for the encrypted part. `cargo xtask test network` runs only these. Logs and screenshots are in `build/`.
+installed for the encrypted part. `cargo xtask test network` runs only these.
+
+`cargo xtask test packages` installs, updates and removes packages from a small
+repository on this computer, tries damaged and forged ones, checks what installed
+programs may do, and updates the system: with a version that works, one that cannot
+begin and one that stops with an error. The disk of this test trusts a key of its own, so
+it runs without the secret one. Logs and screenshots are in `build/`.
 
 ## Writing a program with a window
 
@@ -82,6 +90,21 @@ The modules in `sdk/src` list what programs can do. To make it a command, add it
 
 To use the network, add `luxe-web`. `luxe_web::get` fetches a file, and
 `luxe_web::Connection` is a TCP connection. `ping.rs` and `download.rs` are examples.
+
+## Making a package
+
+`packages/NAME/info.txt` describes it. Copy the one of `packages/mines`. A program goes to
+`packages/programs/src/bin/NAME.rs`, its icon to `packages/NAME/icon.png` (192 pixels),
+and other files to `packages/NAME/files/`. Add the name to `PACKAGES` in
+`scripts/xtask/src/packages.rs`. `app:` names a program with a window, `command:` one for
+the terminal, `needs:` another package with its oldest good version, and `may:` can be
+`network` and `files`. Ask for as little as possible.
+
+`cargo xtask packages` signs everything. This needs `signing-key/luxe-os.key`, which is
+not part of the source, or `LUXE_KEY` with its path. The public half is in `assets/keys`.
+To have packages of your own, remove that file, run `cargo xtask key`, and build the disk
+again. A repository is just the folder with these files, on any web server. Which ones
+Luxe OS uses is in `/settings/repositories.txt`, one address or folder per line.
 
 ## Rules
 

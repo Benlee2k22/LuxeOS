@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use crate::qemu::{self, Machine};
 use crate::qmp::Qmp;
 use crate::sparse::SparseDisk;
-use crate::{First, Result, build_image, contents, image, network_test, output};
+use crate::{First, Result, build_image, contents, image, network_test, output, package_test};
 
 const TIMEOUT: Duration = Duration::from_secs(120);
 const KERNEL_START: u64 = 0xffff_ffff_8000_0000;
@@ -92,6 +92,7 @@ pub fn run() -> Result<()> {
     check_apps()?;
     check_desktop_at_start()?;
     network_test::run()?;
+    package_test::run()?;
 
     // Each kind of fatal error must end in a report with the right reason.
     for (feature, reason) in [
@@ -111,7 +112,8 @@ pub fn run() -> Result<()> {
 
     // A damaged kernel must give a clear message, not a crash.
     let damaged = output()?.join("damaged-kernel.img");
-    let contents = image::Contents { kernel: b"not a kernel".into(), ..contents(First::Terminal)? };
+    let mut contents = contents(First::Terminal)?;
+    contents.replace("kernel.elf", b"not a kernel".into());
     image::save(&image::create(&contents)?, &damaged)?;
     boot(
         "damaged-kernel",
@@ -195,15 +197,26 @@ pub fn type_text(qmp: &mut Qmp, text: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn wait_for_text(log: &Path, text: &str) -> Result<()> {
+/// Waits for a text in the log, behind the first `start` bytes.
+pub fn wait_for_text_after(log: &Path, start: usize, text: &str) -> Result<()> {
     let started = Instant::now();
-    while !String::from_utf8_lossy(&std::fs::read(log)?).contains(text) {
+    let is_there = || {
+        let log = std::fs::read(log)?;
+        Ok::<_, std::io::Error>(
+            String::from_utf8_lossy(&log[start.min(log.len())..]).contains(text),
+        )
+    };
+    while !is_there()? {
         if started.elapsed() > TIMEOUT {
             return Err(format!("'{text}' did not appear in the log").into());
         }
         std::thread::sleep(Duration::from_millis(100));
     }
     Ok(())
+}
+
+pub fn wait_for_text(log: &Path, text: &str) -> Result<()> {
+    wait_for_text_after(log, 0, text)
 }
 
 /// Types commands and checks that programs run, crash alone and can be stopped.
@@ -314,7 +327,7 @@ fn check_persistence() -> Result<()> {
 }
 
 /// Lets an independent program look for mistakes, where it is installed.
-fn check_filesystems(image: &Path) -> Result<()> {
+pub fn check_filesystems(image: &Path) -> Result<()> {
     for entry in image::partitions(&mut SparseDisk::read_raw(image)?)? {
         let part = image.with_extension("part");
         let mut disk = SparseDisk::read_raw(image)?;
@@ -531,10 +544,12 @@ fn check_desktop() -> Result<()> {
         see(qmp, "the desktop without the window", is_empty_desktop)?;
 
         // Search finds programs. The second page is about the clock, and its
-        // first control after the six pages is the kind of clock.
+        // first control after the seven pages is the kind of clock.
         press(qmp, &["f10", "s", "e", "t", "t", "ret"])?;
         see(qmp, "Settings", |pixel| pixel(640, 625) == CONTENT && pixel(700, 190) == CARD)?;
-        press(qmp, &["tab", "tab", "spc", "tab", "tab", "tab", "tab", "tab", "spc", "alt-f4"])?;
+        press(qmp, &["tab", "tab", "spc"])?;
+        press(qmp, &["tab"; 6])?;
+        press(qmp, &["spc", "alt-f4"])?;
         wait_for_text(log, "(settings): Some(Finished(0))")?;
 
         // The terminal runs commands in a window, and stops them.
@@ -647,6 +662,23 @@ fn check_apps() -> Result<()> {
         press(qmp, &["alt-f4"])?;
         wait_for_text(log, "(tasks): Some(Finished(0))")?;
 
+        // The Luxe Store looks for updates, installs a game and opens it. Without
+        // the signing key, the disk has no packages.
+        if contents(First::Terminal)?.files.iter().any(|(path, _)| path.starts_with("packages/")) {
+            open(qmp, "store", "the Luxe Store")?;
+            wait_for_text(log, "(luxe): Some(Finished(0))")?;
+            std::thread::sleep(Duration::from_millis(500));
+            type_text(qmp, "mines")?;
+            press(qmp, &["down", "ret", "ret"])?;
+            std::thread::sleep(Duration::from_secs(3));
+            press(qmp, &["ret"])?;
+            std::thread::sleep(Duration::from_secs(2));
+            press(qmp, &["left", "ret", "alt-f4"])?;
+            wait_for_text(log, "(mines): Some(Finished(0))")?;
+            press(qmp, &["alt-f4"])?;
+            wait_for_text(log, "(store): Some(Finished(0))")?;
+        }
+
         // Leaving the desktop closes programs first, and one of them asks.
         open(qmp, "notes", "the last note")?;
         type_text(qmp, "lost")?;
@@ -695,7 +727,15 @@ pub fn boot(
     // Let the last instructions run, so the processor reaches its halt state.
     std::thread::sleep(Duration::from_millis(500));
 
-    let registers = qmp.console("info registers")?;
+    // One look can hit a short moment of work. A busy processor never sleeps.
+    let mut registers = qmp.console("info registers")?;
+    for _ in 0..10 {
+        if registers.contains("HLT=1") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        registers = qmp.console("info registers")?;
+    }
     let log = String::from_utf8_lossy(&std::fs::read(&log_path)?).into_owned();
     qmp.screenshot(&folder.join(format!("{name}.png")), "png")?;
     let raw = folder.join(format!("{name}.ppm"));

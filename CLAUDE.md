@@ -5,8 +5,16 @@ The owner works on Windows. Tagline: "More performance. Less noise."
 
 ## Status
 
-Phases 1 to 9 are complete at version 0.0.9. **Do not start Phase 10 until the
+Phases 1 to 10 are complete at version 0.0.10. **Do not start Phase 11 until the
 owner says so.** The task list for it is in ROADMAP.md.
+
+**The secret key** that signs packages is in `signing-key/luxe-os.key` on the owner's PC,
+in their `Documents\luxe-os` folder. Copy it into your own `signing-key/` before you
+build. Git ignores it. Never commit, print or publish it, and never make a new one:
+every installed Luxe OS would refuse the next update. Without it, everything builds,
+but the disk has no packages.
+
+Packages are not on the internet yet. Publishing them needs the owner's yes.
 
 The owner tests in VirtualBox 7.2 on Windows (Ryzen 7 3700X). After each update,
 replace `build/virtualbox/luxe-os.vdi` in their `Documents\luxe-os` folder, so
@@ -69,7 +77,21 @@ allowed pushing finished phases to `main`.
 - Everything that changes files must keep the order "contents, then folder entry".
   After changes to `luxe-fat32`, cut the power at random moments and run
   `fsck.fat`. Only unused space that is marked as used is acceptable.
-- Only write to partitions of the kind `gpt::LUXE_DATA`.
+- Only write to the two partitions of Luxe OS, and on the boot partition only to the
+  copy that is not running and to the two `choice` files.
+- `EFI/BOOT/BOOTX64.EFI` is the chooser. No update replaces it, so keep it small, and
+  never change the format of the `choice` files without reading the old one.
+- An update must start on a disk made by an older version. Test it with
+  `cargo xtask test packages`.
+- Raise the version in `Cargo.toml` and in `packages/luxe-os/info.txt` together, and
+  write its news there. A test compares them.
+- A package whose program changes needs a new version in its `info.txt`. Nobody gets the
+  change otherwise.
+- `kernel/src/rights.rs` decides what installed programs may do. A new system call that
+  concerns others must ask it. Compare paths there without looking at the case of
+  letters, as the disk does.
+- `let mounts = f(&mounts)` keeps the old lock until the end of the function. Close it
+  in a block of its own.
 - Old QEMU machines (`pc`) have an IDE disk, for which there is no driver. The
   tests add a SATA controller.
 - Everything that waits for another program goes through `WaitList`. It gives up
