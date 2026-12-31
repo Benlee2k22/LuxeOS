@@ -26,6 +26,7 @@
 | 21 | The driver for VirtualBox's own mouse has never run, because QEMU has no such device. If the device is missing or refuses, the PS/2 mouse is used, and VirtualBox captures the mouse after a click. | The owner's next test |
 | 22 | Pictures are not in step with the screen's refresh, so fast movements can tear. UEFI screens offer no signal for it. | Phase 11, graphics drivers |
 | 23 | Everything is drawn by the processor. There is no graphics acceleration. | Phase 11 |
+| 33 | In VirtualBox, disks send no interrupts, because the PIIX3 chipset has no messages (MSI). The kernel looks every 60 µs instead. | Phase 11, interrupts over the I/O APIC |
 | 27 | The wallpaper comes from the owner's reference picture (1672 × 941), with everything on it removed. It is a little soft on large screens. The original artwork would be better. | When the owner has it |
 | 28 | The lock screen has no password, because there are no accounts. | Phase 10 |
 | 29 | Files cannot copy, rename or restore from the bin. The terminal can. | Phase 8 |

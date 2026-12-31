@@ -14,6 +14,7 @@
 - The desktop opens when the computer starts
 - Programs may use 256 MB of memory instead of 64 MB, and can wait for pipes and
   other programs together with everything else
+- Disks that cannot send interrupts, as in VirtualBox, are asked much more often
 - Fixed: memory of a program could stay in use for good if it ended very quickly
 - Fixed: the title bar of a window could leave the screen while resizing
 

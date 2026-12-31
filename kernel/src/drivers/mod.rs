@@ -221,7 +221,8 @@ impl Signal {
         if let Some(index) = self.0 {
             *WAITING[index].lock() = Some(sched::current());
         }
-        let limit = timer::now() + 5_000_000;
+        let start = timer::now();
+        let limit = start + 5_000_000;
         let result = loop {
             if let Some(result) = done() {
                 break Some(result);
@@ -229,7 +230,10 @@ impl Signal {
             if timer::now() > limit {
                 break None;
             }
-            sched::wait(Some(timer::now() + 1_000));
+            // VirtualBox has no interrupts for this, so look often at first.
+            let now = timer::now();
+            let is_new = self.0.is_none() && now < start + 10_000;
+            sched::wait(Some(now + if is_new { 60 } else { 1_000 }));
         };
         if let Some(index) = self.0 {
             *WAITING[index].lock() = None;
